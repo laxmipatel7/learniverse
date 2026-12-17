@@ -1,10 +1,20 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { BrowserRouter } from 'react-router-dom'
+import { UniverseProvider } from './state/UniverseContext'
+import { AuthProvider } from './state/AuthContext'
 import './index.css'
+import './universe.css'
 import App from './App.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <BrowserRouter>
+      <AuthProvider>
+        <UniverseProvider>
+          <App />
+        </UniverseProvider>
+      </AuthProvider>
+    </BrowserRouter>
   </StrictMode>,
 )

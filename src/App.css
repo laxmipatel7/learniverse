@@ -879,6 +879,50 @@
 
 .tiny-orbit { color: #c5b39a; }
 
+.journeys-section {
+  padding-bottom: 105px;
+  padding-top: 20px;
+}
+
+.journeys-heading {
+  align-items: end;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 26px;
+}
+
+.journeys-heading h2 {
+  color: #f0edf3;
+  font-family: var(--heading);
+  font-size: clamp(35px, 4vw, 52px);
+  font-weight: 350;
+  letter-spacing: -0.06em;
+  line-height: 1.05;
+  margin: 15px 0 0;
+}
+
+.journeys-heading h2 > span { color: #c8c0c6; font-weight: 300; }
+.journeys-heading > a { align-items: center; color: #c5b59f; display: inline-flex; font-size: 9px; gap: 7px; padding-bottom: 7px; text-decoration: none; }
+.journey-grid { display: grid; gap: 11px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.journey-card { background: radial-gradient(ellipse at 73% 40%, color-mix(in srgb, var(--journey-color) 20%, transparent), transparent 34%), #101218; border: 1px solid rgba(224, 219, 229, 0.13); color: #f2edf3; display: block; isolation: isolate; min-height: 230px; overflow: hidden; padding: 17px; position: relative; text-decoration: none; transition: border-color 180ms ease, transform 180ms ease; }
+.journey-card:hover { border-color: color-mix(in srgb, var(--journey-color) 57%, transparent); transform: translateY(-3px); }
+.journey-cs { --journey-color: #9ab8c6; }
+.journey-bio { --journey-color: #9ebfa2; }
+.journey-business { --journey-color: #d3b18a; }
+.journey-index { color: #99939d; font-family: var(--mono); font-size: 6px; letter-spacing: 0.13em; position: relative; z-index: 1; }
+.journey-card-orb { background: radial-gradient(ellipse at 27% 22%, #fff 0 2%, rgba(238, 231, 221, 0.87) 7%, transparent 15%), radial-gradient(ellipse at 38% 38%, var(--journey-color), color-mix(in srgb, var(--journey-color) 42%, #20232c) 48%, #080a0e 86%); border-radius: 50%; box-shadow: inset -12px -9px 16px rgba(0, 0, 0, 0.84), 0 0 32px color-mix(in srgb, var(--journey-color) 22%, transparent); height: 112px; position: absolute; right: 10%; top: 17%; transition: transform 450ms ease; width: 112px; z-index: -1; }
+.journey-card-orb::after { background: repeating-linear-gradient(15deg, transparent 0 7px, rgba(255, 255, 255, 0.1) 8px 9px, transparent 11px 17px); border-radius: 50%; content: ''; inset: 0; opacity: 0.55; position: absolute; }
+.journey-card-orb > i { border: 1px solid color-mix(in srgb, var(--journey-color) 72%, transparent); border-radius: 50%; height: 145%; left: -22%; position: absolute; top: -22%; transform: rotate(-24deg) scaleY(0.31); width: 145%; }
+.journey-business .journey-card-orb { height: 84px; right: 15%; top: 20%; width: 84px; }
+.journey-bio .journey-card-orb { height: 95px; right: 12%; top: 22%; width: 95px; }
+.journey-card:hover .journey-card-orb { transform: translateY(-4px) scale(1.05); }
+.journey-copy { bottom: 17px; display: flex; flex-direction: column; left: 17px; max-width: 250px; position: absolute; right: 17px; }
+.journey-copy small { color: color-mix(in srgb, var(--journey-color) 90%, white); font-family: var(--mono); font-size: 6px; letter-spacing: 0.11em; }
+.journey-copy strong { color: #efebf2; font-family: var(--heading); font-size: 21px; font-weight: 350; letter-spacing: -0.04em; line-height: 1.08; margin-top: 6px; }
+.journey-copy > span { color: #a7a1ab; font-size: 8px; line-height: 1.6; margin-top: 5px; max-width: 235px; }
+.journey-arrow { align-items: center; border: 1px solid rgba(230, 221, 230, 0.27); border-radius: 50%; color: #e8e0e8; display: flex; height: 27px; justify-content: center; position: absolute; right: 14px; top: 13px; transition: background 160ms ease; width: 27px; }
+.journey-card:hover .journey-arrow { background: var(--journey-color); color: #101116; }
+
 .system-section {
   background:
     radial-gradient(ellipse at 55% 48%, rgba(71, 72, 81, 0.15), transparent 48%),
@@ -1331,6 +1375,11 @@
   .stats-caption { display: none; }
   .section-wrap { padding-left: 23px; padding-right: 23px; }
   .universes-section { padding-bottom: 82px; padding-top: 86px; }
+  .journeys-section { padding-bottom: 78px; padding-top: 0; }
+  .journeys-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .journeys-heading h2 { font-size: clamp(36px, 8vw, 48px); }
+  .journey-grid { grid-template-columns: 1fr; }
+  .journey-card { min-height: 205px; }
   .section-heading { align-items: flex-start; flex-direction: column; gap: 16px; margin-bottom: 25px; }
   .section-heading h2,
   .system-heading h2,
