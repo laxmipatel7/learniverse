@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  color: #f3f0fa;
+  background: #090a10;
+  font-family: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-synthesis: none;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --sans: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --heading: "Avenir Next", Avenir, Inter, "Segoe UI", sans-serif;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+  scroll-padding-top: 24px;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #c6b3ff;
+  outline-offset: 4px;
+}
+
+::selection {
+  background: rgba(179, 152, 255, 0.35);
+  color: #fff;
+}
+
+#root {
+  min-height: 100vh;
+}
