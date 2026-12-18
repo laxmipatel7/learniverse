@@ -434,7 +434,12 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
   if (store.profile.avatarImageData?.startsWith('data:')) {
     avatarPath = await uploadDataUrl(userId, 'profile', 'avatar', store.profile.avatarImageData)
   }
-  const profilePayload: Database['public']['Tables']['profiles']['Insert'] = {
+  const preferencesPayload = {
+    defaultVisibility: store.preferences.defaultVisibility,
+    reducedMotion: store.preferences.reducedMotion,
+    onboardingStatus: store.preferences.onboardingStatus,
+  }
+  const profilePayload: Omit<Database['public']['Tables']['profiles']['Insert'], 'preferences'> = {
     id: userId,
     username: store.profile.username,
     display_name: store.profile.name,
@@ -443,13 +448,13 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
     avatar_path: avatarPath,
     avatar_color: store.profile.avatarColor,
     public_profile: store.profile.publicProfile,
-    preferences: {
-      defaultVisibility: store.preferences.defaultVisibility,
-      reducedMotion: store.preferences.reducedMotion,
-      onboardingStatus: store.preferences.onboardingStatus,
-    },
   }
   ensureSuccess(await client.from('profiles').upsert(profilePayload, { onConflict: 'id' }))
+  ensureSuccess(await client.from('profiles')
+    .update({ preferences: preferencesPayload })
+    .eq('id', userId)
+    .select('id')
+    .single())
   if (previousProfileResult.data?.avatar_path !== avatarPath) {
     await removeMedia([previousProfileResult.data?.avatar_path])
   }

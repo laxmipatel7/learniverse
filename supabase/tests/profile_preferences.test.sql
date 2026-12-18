@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select extensions.plan(14);
+select extensions.plan(15);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -85,6 +85,21 @@ set local role authenticated;
 select extensions.ok(
   not has_column_privilege('authenticated', 'public.profiles', 'preferences', 'select'),
   'authenticated users cannot select preferences from profile rows'
+);
+select extensions.throws_ok(
+  $$
+    insert into public.profiles (id, username, display_name, preferences)
+    values (
+      'e0a80123-4567-489a-8abc-123456789abc',
+      'profile-owner',
+      'Profile Owner',
+      '{"defaultVisibility":"private"}'::jsonb
+    )
+    on conflict (id) do update set preferences = excluded.preferences
+  $$,
+  '42501',
+  'permission denied for table profiles',
+  'profile preferences cannot be written through an upsert that reads the protected column'
 );
 select extensions.is(
   public.get_own_profile_preferences() ->> 'defaultVisibility',

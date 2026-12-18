@@ -48,6 +48,7 @@ type UniverseContextValue = {
   storageError: string | null
   cloudConfigured: boolean
   cloudLoading: boolean
+  cloudLoadError: string | null
   cloudError: string | null
   retryCloudSync: () => void
   localMigrationAvailable: boolean
@@ -195,6 +196,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
   const legacyStore = useRef(store)
   const [storageError, setStorageError] = useState<string | null>(null)
   const [cloudLoading, setCloudLoading] = useState(false)
+  const [cloudLoadError, setCloudLoadError] = useState<string | null>(null)
   const [cloudError, setCloudError] = useState<string | null>(null)
   const [cloudReady, setCloudReady] = useState(false)
   const [cloudRetry, setCloudRetry] = useState(0)
@@ -222,6 +224,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     if (!cloudConfigured) {
       setCloudLoading(false)
       setCloudReady(false)
+      setCloudLoadError(null)
       setCloudError(null)
       return
     }
@@ -232,6 +235,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     if (!user) {
       setCloudLoading(false)
       setCloudReady(false)
+      setCloudLoadError(null)
       setCloudError(null)
       setLocalMigrationAvailable(false)
       setLocalMigrationCounts({ universes: 0, library: 0 })
@@ -242,6 +246,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     let active = true
     setCloudLoading(true)
     setCloudReady(false)
+    setCloudLoadError(null)
     setCloudError(null)
     void (async () => {
       try {
@@ -264,7 +269,9 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (!active) return
         console.error('Could not load the authenticated Learniverse workspace.', error)
-        setCloudError(error instanceof Error ? error.message : 'Could not load your cloud workspace.')
+        const message = error instanceof Error ? error.message : 'Could not load your cloud workspace.'
+        setCloudLoadError(message)
+        setCloudError(message)
       } finally {
         if (active) setCloudLoading(false)
       }
@@ -315,6 +322,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
       setMigrationStatus(resultText === 'already_migrated'
         ? 'This browser’s data was already migrated to this account.'
         : 'Local data migrated. The original browser copy is still preserved.')
+      setCloudLoadError(null)
       setCloudError(null)
     } catch (error) {
       console.error('Could not migrate local Learniverse data.', error)
@@ -583,6 +591,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     storageError,
     cloudConfigured,
     cloudLoading,
+    cloudLoadError,
     cloudError,
     retryCloudSync,
     localMigrationAvailable,
@@ -615,6 +624,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     storageError,
     cloudConfigured,
     cloudLoading,
+    cloudLoadError,
     cloudError,
     retryCloudSync,
     localMigrationAvailable,

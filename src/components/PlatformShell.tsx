@@ -18,7 +18,7 @@ const currentYear = new Date().getFullYear()
 export default function PlatformShell() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [authActionError, setAuthActionError] = useState('')
-  const { store, storageError, cloudLoading, cloudError, retryCloudSync, localMigrationAvailable, localMigrationCounts, migrationDismissed, migrationError, migrationStatus, migrateLocalData, dismissMigrationNotice } = useUniverseStore()
+  const { store, storageError, cloudLoading, cloudLoadError, cloudError, retryCloudSync, localMigrationAvailable, localMigrationCounts, migrationDismissed, migrationError, migrationStatus, migrateLocalData, dismissMigrationNotice } = useUniverseStore()
   const { configured, user, signOut } = useAuth()
 
   const handleSignOut = async () => {
@@ -84,7 +84,7 @@ export default function PlatformShell() {
       </header>
       {storageError && <div className="storage-warning" role="status">{storageError}</div>}
       {configured && cloudLoading && <div className="cloud-status-strip" role="status">Connecting to your secure Learniverse workspace…</div>}
-      {configured && cloudError && <div className="storage-warning" role="alert">Cloud workspace error: {cloudError} <button type="button" className="subtle-action" onClick={retryCloudSync}>Retry sync</button></div>}
+      {configured && cloudError && <div className="storage-warning" role="alert">Cloud workspace error: {cloudError} <button type="button" className="subtle-action" onClick={cloudLoadError ? () => window.location.reload() : retryCloudSync}>{cloudLoadError ? 'Retry connection' : 'Retry sync'}</button></div>}
       {authActionError && <div className="storage-warning" role="alert">Authentication error: {authActionError}</div>}
       {migrationError && <div className="storage-warning" role="alert">Migration error: {migrationError}</div>}
       {migrationStatus && <div className="cloud-status-strip" role="status">{migrationStatus}</div>}
