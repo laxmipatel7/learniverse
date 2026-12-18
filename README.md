@@ -2,12 +2,14 @@
 
 ### Your Universe. Your Imagination. Your World.
 
-**Create, customize, organize, explore, and share immersive 3D universes.**
+**A friendly creative workspace to build, organize, explore, and share your own worlds.**
 
-LEARNIVERSE is a web-based 3D universe creation and discovery platform. Build a cosmic world from stars, planets, moons, rings, and nebulae; add notes and links to objects; organize supporting material in a personal Cosmic Library; and choose whether a universe is private, unlisted, or public.
+LEARNIVERSE is a web-based world-building and creative workspace. Create a space for your ideas, arrange interactive 3D objects, attach notes and links, organize related content, and decide what you want to keep private or share with others.
+
+The experience is designed around a simple, approachable interface: clear navigation, friendly language, soft visual styling, and tools that are easy to understand. The 3D editor remains the place to create and customize worlds; the rest of the product focuses on helping people organize and discover ideas without unnecessary visual complexity.
 
 <p align="center">
-  <a href="https://learniverse-rust.vercel.app/"><strong>🌌 Open the live app</strong></a>
+  <a href="https://learniverse-rust.vercel.app/"><strong>✨ Open LEARNIVERSE</strong></a>
   · <a href="https://github.com/laxmipatel7/learniverse"><strong>Source repository</strong></a>
   · <a href="./docs/ARCHITECTURE.md">Architecture</a>
   · <a href="./docs/DEVELOPMENT.md">Development guide</a>
@@ -21,7 +23,7 @@ LEARNIVERSE is a web-based 3D universe creation and discovery platform. Build a 
 
 | | |
 |---|---|
-| Product | 3D universe creation and discovery |
+| Product | 3D world creation and creative discovery |
 | Frontend | React 19, TypeScript, Vite |
 | 3D rendering | Three.js |
 | Routing | React Router |
@@ -30,16 +32,24 @@ LEARNIVERSE is a web-based 3D universe creation and discovery platform. Build a 
 | Hosting | Vercel |
 | Package manager | npm |
 
-## Product experience
+## What you can do
 
-**Create → Customize → Organize → Explore → Share**
+LEARNIVERSE brings creation, organization, and discovery into one workspace.
 
-- **Create a universe** — set its name, description, category, visual theme, and visibility.
-- **Build a celestial scene** — add and arrange stars, planets, moons, rings, and nebulae in an interactive 3D view.
-- **Add context** — keep descriptions, notes, tags, and links with celestial objects.
-- **Organize ideas** — save notes, projects, links, and related entries in the Cosmic Library; group universes into collections.
-- **Discover worlds** — browse public universes and creator profiles; use bookmarks, likes, and follows where available.
-- **Control sharing** — choose private, unlisted, or public visibility. Unlisted sharing uses a dedicated share link.
+- **Create your own worlds** — start a workspace, give it a name and description, and shape it around your ideas.
+- **Build in 3D** — add and arrange interactive objects in the 3D editor, then customize their appearance and relationships.
+- **Keep useful context nearby** — attach descriptions, notes, tags, and links to objects.
+- **Organize your ideas** — save notes, projects, links, and related entries in your personal library; group worlds into collections.
+- **Explore community creations** — browse public worlds and creator profiles, with social actions such as bookmarks, likes, and follows where available.
+- **Choose what to share** — keep a world private, share it through an unlisted link, or make it public.
+
+## Product principles
+
+- **Simple first:** clear labels, predictable navigation, and an interface that is easy to understand.
+- **Friendly by design:** approachable visual styling, readable content, and helpful empty and error states.
+- **Creation without clutter:** the 3D editor supports expressive creation while the surrounding workspace stays focused and calm.
+- **Your content, your choice:** privacy and sharing controls are part of the creation workflow.
+- **Useful, not overwhelming:** learning, planning, collecting, and personal projects are possible uses—not requirements or the product's only purpose.
 
 ## Feature status
 
@@ -47,23 +57,24 @@ This table describes code present in the repository, not a claim that every prod
 
 | Area | Current implementation |
 |---|---|
-| 3D universe viewer | Three.js scene, celestial objects, orbit controls, selection, lighting, reduced-motion support |
-| Universe editor | Create/edit universe details and celestial-object hierarchy |
-| Cosmic Library | Workspace library entries and collections |
-| Discovery | Explore/community pages with cloud public-data queries when configured and demo data in local mode |
+| 3D world viewer | Three.js scene, interactive objects, orbit controls, selection, and lighting |
+| World editor | Create/edit world details and object hierarchy |
+| Personal library | Workspace library entries and collections |
+| Explore | Community pages with cloud public-data queries when configured and demo data in local mode |
+| Creator profiles | Profile UI and data model; cross-user privacy needs live testing |
 | Social features | Bookmarks, likes, follows, and recently viewed state in the workspace model |
-| Visibility | Private, unlisted, and public universe states |
+| Visibility | Private, unlisted, and public world states |
 | Authentication | Supabase Auth client integration |
 | Cloud workspace | Supabase persistence and local-workspace migration code |
 | Media | Private Supabase Storage bucket and signed media access |
-| Unlisted sharing | Edge Function validates share links and signs eligible universe media |
+| Unlisted sharing | Edge Function validates share links and signs eligible world media |
 | Learning prototype | Older learning-course code remains but is not routed in the active app |
 
-**Important:** Cloud persistence is implemented in code, but full live reliability, multi-user isolation, and all production journeys still require end-to-end verification. See [feature status and known limitations](./docs/FEATURES.md).
+**Implementation note:** Cloud persistence is present in code, but full live reliability, multi-user isolation, and all production journeys still require end-to-end verification. See [feature status and known limitations](./docs/FEATURES.md).
 
 ## Screenshots
 
-Only genuine application captures belong here. The repository currently contains a decorative hero asset, not a verified set of product screenshots. No fabricated UI images are included.
+Only genuine application captures belong here. The repository currently contains a decorative asset, not a verified set of product screenshots. No fabricated UI images are included.
 
 See [the screenshot capture guide](./docs/screenshots/README.md) for the captures to add after checking the live app.
 
@@ -71,11 +82,11 @@ See [the screenshot capture guide](./docs/screenshots/README.md) for the capture
 
 1. React mounts the application inside BrowserRouter, AuthProvider, and UniverseProvider.
 2. App.tsx defines routes and protected-route checks when Supabase is configured.
-3. UniverseContext owns the cosmic workspace and selects browser-local or Supabase-backed persistence.
-4. UniverseCanvas builds the interactive 3D scene with Three.js.
+3. UniverseContext manages the creative workspace and selects browser-local or Supabase-backed persistence.
+4. The 3D canvas builds the interactive scene with Three.js.
 5. Supabase Auth supplies the user session. The browser uses only the project URL and publishable/anon key.
 6. SQL migrations define relational tables, constraints, indexes, RLS policies, RPCs, and the private Storage bucket.
-7. The get-shared-universe Edge Function validates an unlisted share token and returns a sanitized payload with short-lived signed URLs for allowed universe media.
+7. The get-shared-universe Edge Function validates an unlisted share token and returns a sanitized payload with short-lived signed URLs for allowed world media.
 
 Read [Architecture](./docs/ARCHITECTURE.md), [Database](./docs/DATABASE.md), and [Security](./docs/SECURITY.md).
 
@@ -91,8 +102,8 @@ Read [Architecture](./docs/ARCHITECTURE.md), [Database](./docs/DATABASE.md), and
 | Styling | Tailwind CSS 4, CSS | Utility and application styling |
 | Icons and motion | lucide-react, motion | Interface icons and motion components |
 | Backend client | Supabase JS | Auth, database, and Storage requests |
-| Database | Supabase PostgreSQL | Profiles, universes, objects, library, collections, social records |
-| Server-side sharing | Supabase Edge Functions (Deno) | Token-validated unlisted-universe access |
+| Database | Supabase PostgreSQL | Profiles, worlds, objects, library, collections, social records |
+| Server-side sharing | Supabase Edge Functions (Deno) | Token-validated unlisted-world access |
 | Hosting | Vercel | Production frontend hosting |
 | Lint | Oxlint | Static lint checks |
 
@@ -177,6 +188,7 @@ Read [Database](./docs/DATABASE.md) and [Security](./docs/SECURITY.md) before ch
 Production frontend: **[learniverse-rust.vercel.app](https://learniverse-rust.vercel.app/)**
 
 High-level deployment steps:
+
 1. Connect the private repository to the Vercel project.
 2. Use npm run build as the build command and dist as the output directory.
 3. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the intended Vercel environments.
@@ -199,6 +211,7 @@ See [the full limitations and verification list](./docs/FEATURES.md#known-limita
 
 ## Roadmap
 
+- [ ] Finish and verify the simplified, friendly visual redesign across all active screens.
 - [ ] Add automated component and route tests.
 - [ ] Add browser end-to-end tests for core creation, editing, sharing, and account journeys.
 - [ ] Verify cloud sync and RLS using separate test accounts in staging.
@@ -207,7 +220,6 @@ See [the full limitations and verification list](./docs/FEATURES.md#known-limita
 - [ ] Generate Supabase database types from the applied schema.
 - [ ] Capture genuine product screenshots.
 - [ ] Review accessibility and responsive behavior across key workflows.
-- [ ] Decide whether to revive the dormant learning prototype.
 
 ## Contributing
 
