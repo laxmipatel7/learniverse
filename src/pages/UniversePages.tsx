@@ -941,7 +941,6 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
         <div className="eyebrow"><span /> {mode === 'forgot' || mode === 'reset' ? 'ACCOUNT RECOVERY' : 'SUPABASE AUTHENTICATION'}</div>
         <h1>{title}</h1>
         <p>{mode === 'signup' ? 'Create an account to keep your universes in your own cloud workspace.' : mode === 'forgot' ? 'Request a secure password-reset link from your configured Supabase project.' : mode === 'reset' ? 'Choose a new password for your Supabase account.' : 'Sign in to sync your creator workspace across devices.'}</p>
-        <div className="demo-notice"><Shield size={14} /><span>{configured ? 'Authentication requests go directly to your Supabase project. Passwords are never stored by this frontend.' : 'Backend is not connected yet. Add the public Supabase URL and publishable/anon key in .env.local to enable authentication.'}</span></div>
         <form className="cosmic-form" onSubmit={submit}>
           {mode === 'signup' && <label>Display name<input required minLength={2} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="What should we call you?" /></label>}
           {mode !== 'reset' && <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@theuniverse.com" /></label>}
