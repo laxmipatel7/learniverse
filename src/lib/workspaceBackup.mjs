@@ -1,0 +1,157 @@
+const credentialFields = new Set([
+  'token',
+  'sharetoken',
+  'accesstoken',
+  'refreshtoken',
+  'authorization',
+  'apikey',
+  'password',
+  'secret',
+  'clientsecret',
+  'privatekey',
+  'servicerolekey',
+  'jwt',
+  'signedurl',
+  'bearertoken',
+  'idtoken',
+  'session',
+  'sessiontoken',
+])
+
+const imageFields = new Set(['coverimage', 'imagedata', 'avatarimagedata'])
+const pathFields = new Set(['avatarpath', 'coverimagepath', 'imagepath', 'attachmentpath'])
+const credentialQueryFields = new Set([
+  'token',
+  'access_token',
+  'refresh_token',
+  'apikey',
+  'signature',
+  'sig',
+  'x-amz-signature',
+  'x-amz-credential',
+  'x-amz-security-token',
+  'expires',
+  'key-pair-id',
+])
+const imageDataPattern = /^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i
+const imageExtensionPattern = /\.(?:jpg|jpeg|png|webp|gif|avif)$/i
+const sharePathPattern = /\/share\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\/|$)/i
+
+function normalizedKey(value) {
+  return value.replace(/[_-]/g, '').toLowerCase()
+}
+
+function isRecord(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isTemporaryUrl(value) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.pathname.includes('/storage/v1/object/sign/') || sharePathPattern.test(url.pathname)) return true
+  for (const key of url.searchParams.keys()) {
+    if (credentialQueryFields.has(key.toLowerCase())) return true
+  }
+  return false
+}
+
+function sanitizeString(value) {
+  return value.replace(/https?:\/\/[^\s"'<>]+/gi, (url) => isTemporaryUrl(url) ? '' : url)
+}
+
+function isDurableMediaPath(value, ownerId) {
+  if (typeof value !== 'string' || value.length > 512 || /[:?#\\]/.test(value)) return false
+  const parts = value.split('/')
+  if (parts.some((part) => !part || part === '.' || part === '..')) return false
+  if (parts.length < 3 || parts.length > 4 || (ownerId && parts[0] !== ownerId)) return false
+
+  const filename = parts[parts.length - 1]
+  if (!imageExtensionPattern.test(filename)) return false
+  const kind = filename.slice(0, filename.lastIndexOf('.')).toLowerCase()
+  return parts.length === 4 ? kind === 'object' : ['avatar', 'cover', 'attachment'].includes(kind)
+}
+
+function sanitizeValue(value, key = '', ownerId) {
+  const normalized = normalizedKey(key)
+  if (credentialFields.has(normalized) || normalized === 'avatarurl') return undefined
+
+  if (imageFields.has(normalized)) {
+    return typeof value === 'string' && imageDataPattern.test(value) ? value : ''
+  }
+  if (pathFields.has(normalized)) {
+    return isDurableMediaPath(value, ownerId) ? value : undefined
+  }
+  if (typeof value === 'string') return sanitizeString(value)
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => sanitizeValue(item, key, ownerId))
+      .filter((item) => item !== undefined && item !== '')
+  }
+  if (isRecord(value)) {
+    const result = {}
+    for (const [childKey, childValue] of Object.entries(value)) {
+      const sanitized = sanitizeValue(childValue, childKey, ownerId)
+      if (sanitized !== undefined) result[childKey] = sanitized
+    }
+    return result
+  }
+  return value
+}
+
+export function sanitizeWorkspaceBackup(store) {
+  return sanitizeValue(store)
+}
+
+export function serializeWorkspaceBackup(store) {
+  return JSON.stringify(sanitizeWorkspaceBackup(store), null, 2)
+}
+
+export function restoreWorkspaceBackup(serialized, ownerId) {
+  const parsed = JSON.parse(serialized)
+  if (
+    !isRecord(parsed)
+    || !isRecord(parsed.profile)
+    || typeof parsed.profile.id !== 'string'
+    || !Array.isArray(parsed.universes)
+    || !parsed.universes.every((universe) => (
+      isRecord(universe)
+      && typeof universe.id === 'string'
+      && Array.isArray(universe.objects)
+      && universe.objects.every(isRecord)
+    ))
+    || !Array.isArray(parsed.library)
+    || !parsed.library.every((entry) => isRecord(entry) && typeof entry.id === 'string' && typeof entry.title === 'string')
+  ) {
+    throw new TypeError('This file is not a Learniverse workspace backup.')
+  }
+  if (typeof ownerId !== 'string' || !ownerId) {
+    throw new TypeError('An owner ID is required to restore a Learniverse backup.')
+  }
+
+  const restored = sanitizeValue(parsed, '', ownerId)
+  restored.profile.id = ownerId
+  restored.bookmarks ??= []
+  restored.likes ??= []
+  restored.follows ??= []
+  restored.collections ??= []
+  restored.recentlyViewed ??= []
+  const preferences = isRecord(restored.preferences) ? restored.preferences : {}
+  restored.preferences = {
+    defaultVisibility: ['private', 'unlisted', 'public'].includes(preferences.defaultVisibility)
+      ? preferences.defaultVisibility
+      : 'private',
+    reducedMotion: typeof preferences.reducedMotion === 'boolean' ? preferences.reducedMotion : false,
+    onboardingStatus: ['new', 'dismissed', 'completed'].includes(preferences.onboardingStatus)
+      ? preferences.onboardingStatus
+      : 'new',
+  }
+  restored.universes = restored.universes.map((universe) => ({
+    ...universe,
+    ownerId,
+  }))
+  return restored
+}

@@ -14,6 +14,10 @@ import { requireSupabase } from './client'
 import type { Database, Json } from './database.types'
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row']
+type PublicProfileRow = Pick<
+  ProfileRow,
+  'id' | 'username' | 'display_name' | 'bio' | 'avatar_mark' | 'avatar_path' | 'avatar_color' | 'public_profile'
+>
 type UniverseRow = Database['public']['Tables']['universes']['Row']
 type ObjectRow = Database['public']['Tables']['celestial_objects']['Row']
 type LibraryRow = Database['public']['Tables']['library_items']['Row']
@@ -66,7 +70,7 @@ function parseRemix(value: Json | null): UniverseDocument['remixFrom'] {
   return { id: remix.id, name: remix.name, creator: remix.creator }
 }
 
-function mapProfile(row: ProfileRow, email: string, avatarUrl = ''): CreatorProfile {
+function mapProfile(row: PublicProfileRow, email: string, avatarUrl = ''): CreatorProfile {
   return {
     id: row.id,
     username: row.username,
@@ -117,7 +121,6 @@ function mapUniverse(
     backgroundColor: row.background_color,
     coverImage,
     coverImagePath: row.cover_image_path ?? undefined,
-    shareToken: row.share_token,
     visibility: row.visibility,
     allowRemix: row.allow_remix,
     collectionIds,
@@ -166,9 +169,16 @@ async function signMediaPaths(paths: Array<string | null | undefined>) {
 
 export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
   const client = requireSupabase()
-  const profileResult = await client.from('profiles').select('*').eq('id', user.id).single()
+  const [profileResult, preferencesResult, universeRowsResult] = await Promise.all([
+    client.from('profiles')
+      .select('id,username,display_name,bio,avatar_mark,avatar_path,avatar_color,public_profile')
+      .eq('id', user.id)
+      .single(),
+    client.rpc('get_own_profile_preferences'),
+    client.from('universes').select('*').eq('owner_id', user.id).order('updated_at', { ascending: false }),
+  ])
   const profile = assertNoError(profileResult)
-  const universeRowsResult = await client.from('universes').select('*').eq('owner_id', user.id).order('updated_at', { ascending: false })
+  if (preferencesResult.error) throw preferencesResult.error
   const loadedUniverseRows = assertNoError(universeRowsResult)
   const [
     objectsResult,
@@ -227,7 +237,7 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
     row,
     row.attachment_path ? mediaUrls.get(row.attachment_path) ?? '' : '',
   ))
-  const preferences = jsonRecord(profile.preferences)
+  const preferences = jsonRecord(preferencesResult.data)
 
   return {
     profile: userProfile,
@@ -250,7 +260,10 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
 
 export async function fetchPublicUniverses(): Promise<UniverseDocument[]> {
   const client = requireSupabase()
-  const universesResult = await client.from('universes').select('*').eq('visibility', 'public').order('updated_at', { ascending: false })
+  const universesResult = await client.from('universes')
+    .select('id,owner_id,name,description,category,theme_id,background_color,cover_image_path,visibility,allow_remix,remix_from,created_at,updated_at')
+    .eq('visibility', 'public')
+    .order('updated_at', { ascending: false })
   const rows = assertNoError(universesResult)
   if (!rows.length) return []
   const [objectsResult, likesResult, profilesResult] = await Promise.all([
@@ -303,9 +316,27 @@ export async function fetchPublicCreators() {
   }))
 }
 
+export async function getOrCreateUniverseShareToken(universeId: string) {
+  const result = await requireSupabase().rpc('get_or_create_universe_share_token', {
+    universe_id_input: universeId,
+  })
+  if (result.error || !result.data) throw new Error('Share link unavailable.')
+  return result.data
+}
+
+export async function regenerateUniverseShareToken(universeId: string) {
+  const result = await requireSupabase().rpc('regenerate_universe_share_token', {
+    universe_id_input: universeId,
+  })
+  if (result.error || !result.data) throw new Error('Share link unavailable.')
+  return result.data
+}
+
 export async function fetchUnlistedUniverse(shareToken: string) {
-  const result = await requireSupabase().rpc('get_shared_universe', { share_token_input: shareToken })
-  if (result.error) throw result.error
+  const result = await requireSupabase().functions.invoke<Json>('get-shared-universe', {
+    body: { shareToken },
+  })
+  if (result.error || !result.data) throw new Error('This shared universe could not be loaded.')
   const payload = jsonRecord(result.data)
   const universe = jsonRecord(payload?.universe ?? null)
   const owner = jsonRecord(payload?.owner ?? null)
@@ -334,6 +365,7 @@ export async function fetchUnlistedUniverse(shareToken: string) {
       size: typeof record.size === 'number' ? record.size : 1,
       position: parsePosition(position),
       hasAtmosphere: record.has_atmosphere === true,
+      imageData: stringValue(record, 'image_url'),
       tags,
       links,
     }]
@@ -348,7 +380,7 @@ export async function fetchUnlistedUniverse(shareToken: string) {
     category: stringValue(universe, 'category', 'Personal Collections'),
     themeId: stringValue(universe, 'theme_id', 'deepfield'),
     backgroundColor: stringValue(universe, 'background_color', '#050911'),
-    coverImage: '',
+    coverImage: stringValue(universe, 'cover_image_url'),
     visibility: 'unlisted' as const,
     allowRemix: false,
     collectionIds: [],
@@ -456,7 +488,6 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
       visibility: universe.visibility,
       allow_remix: universe.allowRemix,
       remix_from: universe.remixFrom ?? null,
-      ...(universe.shareToken ? { share_token: universe.shareToken } : {}),
       created_at: universe.createdAt,
       updated_at: universe.updatedAt,
     }

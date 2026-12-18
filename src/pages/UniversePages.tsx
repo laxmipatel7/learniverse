@@ -20,6 +20,7 @@ import {
   LockKeyhole,
   Orbit,
   Plus,
+  RefreshCw,
   Search,
   Settings2,
   Share2,
@@ -44,7 +45,14 @@ import {
   type UniverseDocument,
   type Visibility,
 } from '../data/multiverse'
-import { fetchPublicCreators, fetchPublicUniverses, fetchUnlistedUniverse } from '../lib/supabase/workspace'
+import {
+  fetchPublicCreators,
+  fetchPublicUniverses,
+  fetchUnlistedUniverse,
+  getOrCreateUniverseShareToken,
+  regenerateUniverseShareToken,
+} from '../lib/supabase/workspace'
+import { serializeWorkspaceBackup } from '../lib/workspaceBackup.mjs'
 import {
   canViewUniverse,
   useUniverseStore,
@@ -449,18 +457,35 @@ export function UniverseDetailPage() {
     if (universe && canViewUniverse(universe, store.profile)) recordUniverseVisit(universe.id)
   }, [universe, store.profile, recordUniverseVisit])
 
-  const share = async () => {
+  const share = async (regenerate = false) => {
     if (!universe) return
-    const sharePath = universe.visibility === 'unlisted' && cloudConfigured && universe.shareToken
-      ? `/share/${universe.shareToken}`
-      : `/universe/${universe.id}`
-    const url = `${window.location.origin}${sharePath}`
+    if (regenerate && !window.confirm('Regenerate this link? The current link will stop working.')) return
     try {
-      await navigator.clipboard.writeText(url)
-      setShareMessage(cloudConfigured ? 'A direct link to this universe was copied.' : 'Universe URL copied. This browser-local demo link only works where its local data exists.')
-    } catch (error) {
-      console.error('Could not copy the universe link.', error)
-      setShareMessage(`Copy this link: ${url}.`)
+      const sharePath = universe.visibility === 'unlisted' && cloudConfigured
+        ? `/share/${encodeURIComponent(regenerate
+          ? await regenerateUniverseShareToken(universe.id)
+          : await getOrCreateUniverseShareToken(universe.id))}`
+        : `/universe/${universe.id}`
+      const url = new URL(sharePath, window.location.origin).toString()
+      let copied = false
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url)
+          copied = true
+        }
+      } catch {
+        copied = false
+      }
+      if (!copied && window.prompt('Copy this universe link', url) === null) {
+        throw new Error('Share link copy cancelled.')
+      }
+      setShareMessage(regenerate
+        ? 'A new direct link was created and copied. The previous link no longer works.'
+        : cloudConfigured
+          ? 'A direct link to this universe was copied.'
+          : 'Universe URL copied. This browser-local demo link only works where its local data exists.')
+    } catch {
+      setShareMessage('Could not create or copy the link. Try again.')
     }
   }
 
@@ -489,7 +514,8 @@ export function UniverseDetailPage() {
             <button type="button" className={`icon-action${store.likes.includes(universe.id) ? ' is-active' : ''}`} aria-pressed={store.likes.includes(universe.id)} disabled={cloudConfigured && !user} onClick={() => toggleLike(universe.id)}><Heart size={15} fill={store.likes.includes(universe.id) ? 'currentColor' : 'none'} /> {likeCount}</button>
             <button type="button" className={`icon-action${store.bookmarks.includes(universe.id) ? ' is-active' : ''}`} aria-pressed={store.bookmarks.includes(universe.id)} disabled={cloudConfigured && !user} onClick={() => toggleBookmark(universe.id)}><Bookmark size={15} fill={store.bookmarks.includes(universe.id) ? 'currentColor' : 'none'} /> {store.bookmarks.includes(universe.id) ? 'Saved' : 'Save'}</button>
             {cloudConfigured && !user && <Link className="text-arrow" to="/login">Sign in to like or bookmark this world <ArrowUpRight size={13} /></Link>}
-            {universe.visibility !== 'private' && <button type="button" className="icon-action" onClick={share}><Share2 size={15} /> Share</button>}
+            {universe.visibility !== 'private' && <button type="button" className="icon-action" onClick={() => void share()}><Share2 size={15} /> Share</button>}
+            {owner && cloudConfigured && user && universe.visibility === 'unlisted' && <button type="button" className="icon-action" onClick={() => void share(true)}><RefreshCw size={15} /> Regenerate link</button>}
             {publicWorld && universe.allowRemix && !owner && <button type="button" className="icon-action remix-action" onClick={() => { const id = duplicateUniverse(universe.id, true); navigate(`/universe/${id}/edit`) }}><WandSparkles size={15} /> Remix</button>}
           </div>
           {shareMessage && <p className="share-feedback" role="status">{shareMessage}</p>}
@@ -540,29 +566,31 @@ export function UniverseDetailPage() {
   )
 }
 
-export function SharedUniversePage() {
+export function SharedUniverseRoute() {
+  const { shareToken = '' } = useParams()
+  return <SharedUniversePage key={shareToken} />
+}
+
+function SharedUniversePage() {
   const { shareToken = '' } = useParams()
   const reducedMotion = useReducedMotion()
   const { store } = useUniverseStore()
-  const [shareResult, setShareResult] = useState<{ token: string; universe: UniverseDocument | null; error: string }>({ token: '', universe: null, error: '' })
+  const [shareResult, setShareResult] = useState<{ universe: UniverseDocument | null; error: string; loading: boolean }>({ universe: null, error: '', loading: true })
   const [selectedId, setSelectedId] = useState('')
-  const loading = shareResult.token !== shareToken
-  const error = shareResult.token === shareToken ? shareResult.error : ''
-  const universe = shareResult.token === shareToken ? shareResult.universe : null
+  const { loading, error, universe } = shareResult
 
   useEffect(() => {
     let active = true
     void fetchUnlistedUniverse(shareToken)
       .then((world) => {
-        if (active) setShareResult({ token: shareToken, universe: world, error: '' })
+        if (active) setShareResult({ universe: world, error: '', loading: false })
       })
-      .catch((cause: unknown) => {
+      .catch(() => {
         if (!active) return
-        console.error('Could not load the shared universe.', cause)
         setShareResult({
-          token: shareToken,
           universe: null,
-          error: cause instanceof Error ? cause.message : 'This shared universe could not be loaded.',
+          error: 'This shared universe could not be loaded.',
+          loading: false,
         })
       })
     return () => { active = false }
@@ -806,7 +834,7 @@ export function SettingsPage() {
   const { store, updatePreferences, updateProfile, cloudConfigured } = useUniverseStore()
   const [notice, setNotice] = useState('')
   const exportData = () => {
-    const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' })
+    const blob = new Blob([serializeWorkspaceBackup(store)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url

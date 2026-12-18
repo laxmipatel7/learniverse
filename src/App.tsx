@@ -13,7 +13,7 @@ import {
   PlanetDetailPage,
   ProfilePage,
   SettingsPage,
-  SharedUniversePage,
+  SharedUniverseRoute,
   UniverseDetailPage,
   UniverseEditorPage,
 } from './pages/UniversePages'
@@ -55,7 +55,7 @@ export default function App() {
         <Route path="/my-universes" element={<ProtectedRoute><MyUniversesPage /></ProtectedRoute>} />
         <Route path="/create" element={<ProtectedRoute><CreateUniversePage /></ProtectedRoute>} />
         <Route path="/universe/:universeId" element={<UniverseDetailPage />} />
-        <Route path="/share/:shareToken" element={<SharedUniversePage />} />
+        <Route path="/share/:shareToken" element={<SharedUniverseRoute />} />
         <Route path="/universe/:universeId/edit" element={<ProtectedRoute><UniverseEditorPage /></ProtectedRoute>} />
         <Route path="/planet/:planetId" element={<PlanetDetailPage />} />
         <Route path="/library" element={<ProtectedRoute><CosmicLibraryPage /></ProtectedRoute>} />

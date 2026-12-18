@@ -32,7 +32,6 @@ export type UniverseDocument = {
   backgroundColor: string
   coverImage: string
   coverImagePath?: string
-  shareToken?: string
   visibility: Visibility
   allowRemix: boolean
   collectionIds: string[]

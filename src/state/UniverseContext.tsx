@@ -86,7 +86,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object')
 }
 
-function isUniverse(value: unknown): value is UniverseDocument {
+type LegacyStoredUniverse = UniverseDocument & { shareToken?: string }
+
+function isUniverse(value: unknown): value is LegacyStoredUniverse {
   if (!isRecord(value)) return false
   return typeof value.id === 'string'
     && typeof value.ownerId === 'string'
@@ -96,6 +98,12 @@ function isUniverse(value: unknown): value is UniverseDocument {
     && Array.isArray(value.objects)
     && typeof value.createdAt === 'string'
     && typeof value.updatedAt === 'string'
+}
+
+function stripLegacyShareToken(universe: LegacyStoredUniverse): UniverseDocument {
+  const safeUniverse = { ...universe }
+  delete safeUniverse.shareToken
+  return safeUniverse
 }
 
 function readStore(): CosmicStore {
@@ -111,7 +119,9 @@ function readStore(): CosmicStore {
       profile: isRecord(parsed.profile) && typeof parsed.profile.id === 'string'
         ? { ...defaultProfile, ...parsed.profile } as CreatorProfile
         : defaultProfile,
-      universes: Array.isArray(parsed.universes) ? parsed.universes.filter(isUniverse) : [],
+      universes: Array.isArray(parsed.universes)
+        ? parsed.universes.filter(isUniverse).map(stripLegacyShareToken)
+        : [],
       library: Array.isArray(parsed.library) ? parsed.library.filter((entry): entry is LibraryEntry =>
         isRecord(entry) && typeof entry.id === 'string' && typeof entry.title === 'string',
       ) : [],
@@ -333,7 +343,6 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
         id,
         ownerId: current.profile.id,
         ownerName: current.profile.name,
-        shareToken: globalThis.crypto?.randomUUID?.(),
         name: name.trim() || 'Untitled universe',
         description: description.trim(),
         category: category.trim() || 'Personal collections',
@@ -386,7 +395,6 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
           id,
           ownerId: current.profile.id,
           ownerName: current.profile.name,
-          shareToken: globalThis.crypto?.randomUUID?.(),
           name: remix ? `${source.name} — Remix` : `${source.name} — Copy`,
           visibility: 'private',
           allowRemix: false,
