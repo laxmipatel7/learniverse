@@ -1,6 +1,5 @@
 import type { User } from '@supabase/supabase-js'
 import {
-  defaultCollections,
   defaultPreferences,
   type CelestialObject,
   type CosmicStore,
@@ -12,6 +11,13 @@ import {
 } from '../../data/multiverse'
 import { requireSupabase } from './client'
 import type { Database, Json } from './database.types'
+import { dedupeIds, normalizeLikeCount } from '../likes.mjs'
+import {
+  buildMediaStoragePath,
+  dataUrlToBytes,
+  isDataImageUrl,
+  isDurableOwnedMediaPath,
+} from '../media.mjs'
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row']
 type PublicProfileRow = Pick<
@@ -26,6 +32,14 @@ type CollectionRow = Database['public']['Tables']['collections']['Row']
 const MEDIA_BUCKET = 'universe-media'
 const uploadDigests = new Map<string, string>()
 const pendingMediaRemovals = new Set<string>()
+let activeWorkspaceUserId: string | null = null
+
+export function resetCloudWorkspaceSessionState(userId: string | null = null) {
+  if (activeWorkspaceUserId === userId && userId !== null) return
+  activeWorkspaceUserId = userId
+  uploadDigests.clear()
+  pendingMediaRemovals.clear()
+}
 
 function assertNoError<T>(result: { data: T | null; error: { message: string } | null }): NonNullable<T> {
   if (result.error) throw result.error
@@ -37,8 +51,10 @@ function ensureSuccess(result: { error: { message: string } | null }) {
   if (result.error) throw result.error
 }
 
-async function removeMedia(paths: Array<string | null | undefined>) {
-  const uniquePaths = [...new Set(paths.filter((path): path is string => Boolean(path)))]
+async function removeMedia(paths: Array<string | null | undefined>, ownerUserId?: string) {
+  const uniquePaths = [...new Set(paths.filter((path): path is string => (
+    typeof path === 'string' && path.length > 0 && (!ownerUserId || path.startsWith(`${ownerUserId}/`))
+  )))]
   if (!uniquePaths.length) return
   uniquePaths.forEach((path) => pendingMediaRemovals.add(path))
   const result = await requireSupabase().storage.from(MEDIA_BUCKET).remove(uniquePaths)
@@ -47,6 +63,14 @@ async function removeMedia(paths: Array<string | null | undefined>) {
     pendingMediaRemovals.delete(path)
     uploadDigests.delete(path)
   })
+}
+
+async function removeMediaBestEffort(paths: Array<string | null | undefined>, ownerUserId?: string) {
+  try {
+    await removeMedia(paths, ownerUserId)
+  } catch (error) {
+    console.warn('Could not delete stale storage media after database update; queued for retry.', error)
+  }
 }
 
 function parsePosition(value: Json): CelestialObject['position'] {
@@ -101,6 +125,8 @@ function mapObject(row: ObjectRow, imageData = ''): CelestialObject {
     imagePath: row.image_path ?? undefined,
     tags: row.tags,
     links: row.links,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   }
 }
 
@@ -159,15 +185,22 @@ async function signMediaPaths(paths: Array<string | null | undefined>) {
   const signed = new Map<string, string>()
   if (!uniquePaths.length) return signed
   const result = await requireSupabase().storage.from(MEDIA_BUCKET).createSignedUrls(uniquePaths, 60 * 60)
-  if (result.error) throw result.error
+  if (result.error) {
+    console.warn('Could not create signed media URLs for one or more files.', result.error)
+    return signed
+  }
   for (const item of result.data ?? []) {
-    if (item.error) throw new Error(`Could not create a signed media URL: ${item.error}`)
+    if (item.error) {
+      console.warn(`Skipping unavailable media asset (${item.path ?? 'unknown'}):`, item.error)
+      continue
+    }
     if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl)
   }
   return signed
 }
 
 export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
+  resetCloudWorkspaceSessionState(user.id)
   const client = requireSupabase()
   const [profileResult, preferencesResult, universeRowsResult] = await Promise.all([
     client.from('profiles')
@@ -180,6 +213,9 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
   const profile = assertNoError(profileResult)
   if (preferencesResult.error) throw preferencesResult.error
   const loadedUniverseRows = assertNoError(universeRowsResult)
+  const publicOwnedIds = loadedUniverseRows
+    .filter((row) => row.visibility === 'public')
+    .map((row) => row.id)
   const [
     objectsResult,
     libraryResult,
@@ -189,6 +225,7 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
     likesResult,
     followsResult,
     visitsResult,
+    ownedLikeCounts,
   ] = await Promise.all([
     loadedUniverseRows.length
       ? client.from('celestial_objects').select('*').in('universe_id', loadedUniverseRows.map((row) => row.id))
@@ -200,6 +237,7 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
     client.from('likes').select('universe_id').eq('user_id', user.id),
     client.from('follows').select('following_id').eq('follower_id', user.id),
     client.from('universe_visits').select('universe_id').eq('user_id', user.id).order('visited_at', { ascending: false }).limit(12),
+    fetchUniverseLikeCounts(publicOwnedIds),
   ])
   const universeRows = loadedUniverseRows
   const objectRows = assertNoError(objectsResult)
@@ -231,6 +269,7 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
     )
     universe.ownerName = userProfile.name
     universe.ownerUsername = userProfile.username
+    universe.likeCount = row.visibility === 'public' ? ownedLikeCounts.get(row.id) ?? 0 : 0
     return universe
   })
   const library = libraryRows.map((row) => mapLibraryItem(
@@ -243,11 +282,11 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
     profile: userProfile,
     universes,
     library,
-    bookmarks: bookmarks.map((row) => row.universe_id),
-    likes: likes.map((row) => row.universe_id),
-    follows: follows.map((row) => row.following_id),
-    collections: collectionRows.length ? collectionRows.map(mapCollection) : defaultCollections,
-    recentlyViewed: visits.map((row) => row.universe_id),
+    bookmarks: dedupeIds(bookmarks.map((row) => row.universe_id)),
+    likes: dedupeIds(likes.map((row) => row.universe_id)),
+    follows: dedupeIds(follows.map((row) => row.following_id)),
+    collections: collectionRows.map(mapCollection),
+    recentlyViewed: dedupeIds(visits.map((row) => row.universe_id)),
     preferences: {
       defaultVisibility: isVisibility(preferences?.defaultVisibility) ? preferences.defaultVisibility : defaultPreferences.defaultVisibility,
       reducedMotion: typeof preferences?.reducedMotion === 'boolean' ? preferences.reducedMotion : defaultPreferences.reducedMotion,
@@ -258,6 +297,35 @@ export async function loadCloudWorkspace(user: User): Promise<CosmicStore> {
   }
 }
 
+export async function fetchUniverseLikeCounts(universeIds: string[]): Promise<Map<string, number>> {
+  const uniqueIds = dedupeIds(universeIds)
+  const counts = new Map<string, number>()
+  if (!uniqueIds.length) return counts
+  const result = await requireSupabase().rpc('get_public_universe_like_counts', {
+    universe_ids_input: uniqueIds,
+  })
+  const rows = assertNoError(result)
+  for (const row of rows) {
+    counts.set(row.universe_id, normalizeLikeCount(row.like_count))
+  }
+  return counts
+}
+
+export async function setUniverseLike(userId: string, universeId: string, liked: boolean): Promise<void> {
+  const client = requireSupabase()
+  if (liked) {
+    ensureSuccess(await client.from('likes').upsert(
+      { user_id: userId, universe_id: universeId },
+      { onConflict: 'user_id,universe_id' },
+    ))
+    return
+  }
+  ensureSuccess(await client.from('likes')
+    .delete()
+    .eq('user_id', userId)
+    .eq('universe_id', universeId))
+}
+
 export async function fetchPublicUniverses(): Promise<UniverseDocument[]> {
   const client = requireSupabase()
   const universesResult = await client.from('universes')
@@ -266,21 +334,18 @@ export async function fetchPublicUniverses(): Promise<UniverseDocument[]> {
     .order('updated_at', { ascending: false })
   const rows = assertNoError(universesResult)
   if (!rows.length) return []
-  const [objectsResult, likesResult, profilesResult] = await Promise.all([
+  const [objectsResult, likeCounts, profilesResult] = await Promise.all([
     client.from('celestial_objects').select('*').in('universe_id', rows.map((row) => row.id)),
-    client.rpc('get_public_universe_like_counts', { universe_ids_input: rows.map((row) => row.id) }),
+    fetchUniverseLikeCounts(rows.map((row) => row.id)),
     client.from('profiles').select('id,username,display_name').in('id', [...new Set(rows.map((row) => row.owner_id))]),
   ])
   const objectRows = assertNoError(objectsResult)
-  const likeRows = assertNoError(likesResult)
   const profileRows = assertNoError(profilesResult)
   const mediaUrls = await signMediaPaths([
     ...rows.map((row) => row.cover_image_path),
     ...objectRows.map((row) => row.image_path),
   ])
   const owners = new Map(profileRows.map((profileRow) => [profileRow.id, profileRow]))
-  const likeCounts = new Map<string, number>()
-  likeRows.forEach((row) => likeCounts.set(row.universe_id, row.like_count))
 
   return rows.map((row) => ({
     ...mapUniverse(
@@ -296,6 +361,67 @@ export async function fetchPublicUniverses(): Promise<UniverseDocument[]> {
     ownerUsername: owners.get(row.owner_id)?.username,
     likeCount: likeCounts.get(row.id) ?? 0,
   }))
+}
+
+export async function fetchPublicUniverseById(universeId: string): Promise<UniverseDocument | null> {
+  if (!universeId) return null
+  const client = requireSupabase()
+  const universeResult = await client.from('universes')
+    .select('id,owner_id,name,description,category,theme_id,background_color,cover_image_path,visibility,allow_remix,remix_from,created_at,updated_at')
+    .eq('id', universeId)
+    .eq('visibility', 'public')
+    .maybeSingle()
+  if (universeResult.error) throw universeResult.error
+  const row = universeResult.data
+  if (!row) return null
+  const [objectsResult, likeCounts, profileResult] = await Promise.all([
+    client.from('celestial_objects').select('*').eq('universe_id', row.id),
+    fetchUniverseLikeCounts([row.id]),
+    client.from('profiles').select('id,username,display_name').eq('id', row.owner_id).maybeSingle(),
+  ])
+  const objectRows = assertNoError(objectsResult)
+  if (profileResult.error) throw profileResult.error
+  const mediaUrls = await signMediaPaths([
+    row.cover_image_path,
+    ...objectRows.map((object) => object.image_path),
+  ])
+  return {
+    ...mapUniverse(
+      row,
+      objectRows.map((object) => mapObject(object, object.image_path ? mediaUrls.get(object.image_path) ?? '' : '')),
+      [],
+      row.cover_image_path ? mediaUrls.get(row.cover_image_path) ?? '' : '',
+    ),
+    ownerName: profileResult.data?.display_name ?? 'Learniverse Creator',
+    ownerUsername: profileResult.data?.username,
+    likeCount: likeCounts.get(row.id) ?? 0,
+  }
+}
+
+export async function fetchPublicCreatorByUsername(username: string): Promise<CreatorProfile | null> {
+  if (!username) return null
+  const result = await requireSupabase()
+    .from('profiles')
+    .select('id,username,display_name,bio,avatar_mark,avatar_path,avatar_color,public_profile,created_at,updated_at')
+    .eq('username', username)
+    .eq('public_profile', true)
+    .maybeSingle()
+  if (result.error) throw result.error
+  const row = result.data
+  if (!row) return null
+  const mediaUrls = await signMediaPaths([row.avatar_path])
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.display_name,
+    email: '',
+    bio: row.bio,
+    avatar: row.avatar_mark,
+    avatarPath: row.avatar_path ?? undefined,
+    avatarColor: row.avatar_color,
+    publicProfile: row.public_profile,
+    avatarUrl: row.avatar_path ? mediaUrls.get(row.avatar_path) : undefined,
+  }
 }
 
 export async function fetchPublicCreators() {
@@ -391,28 +517,47 @@ export async function fetchUnlistedUniverse(shareToken: string) {
   } satisfies UniverseDocument
 }
 
-async function uploadDataUrl(userId: string, recordId: string, category: 'cover' | 'attachment' | 'object' | 'avatar', dataUrl: string) {
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/.exec(dataUrl)
-  if (!match) throw new Error('The selected image is not a valid base64 data URL.')
-  const contentType = match[1].toLowerCase()
-  const extension = contentType.split('/')[1].replace('jpeg', 'jpg')
-  if (!['jpg', 'png', 'webp', 'gif', 'avif'].includes(extension)) {
-    throw new Error('Use a JPG, PNG, WebP, GIF, or AVIF image for cloud storage.')
+export async function refreshSignedMediaUrl(path: string): Promise<string | null> {
+  if (!path) return null
+  const result = await requireSupabase().storage.from(MEDIA_BUCKET).createSignedUrl(path, 60 * 60)
+  if (result.error || !result.data?.signedUrl) {
+    console.warn(`Could not refresh signed URL for ${path}:`, result.error?.message ?? 'missing URL')
+    return null
   }
-  const path = `${userId}/${recordId}/${category}.${extension}`
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl))
+  return result.data.signedUrl
+}
+
+async function uploadDataUrl(userId: string, recordId: string, category: 'cover' | 'attachment' | 'object' | 'avatar', dataUrl: string) {
+  const { bytes, contentType, extension } = dataUrlToBytes(dataUrl)
+  const path = buildMediaStoragePath(userId, recordId, category, extension)
+  const byteCopy = new Uint8Array(bytes)
+  const digest = await crypto.subtle.digest('SHA-256', byteCopy)
   const digestKey = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
   if (uploadDigests.get(path) !== digestKey) {
-    const blob = await (await fetch(dataUrl)).blob()
+    const blob = new Blob([byteCopy], { type: contentType })
     const result = await requireSupabase().storage.from(MEDIA_BUCKET).upload(path, blob, {
       contentType,
       upsert: true,
-      cacheControl: '3600',
+      cacheControl: '60',
     })
     if (result.error) throw result.error
     uploadDigests.set(path, digestKey)
   }
   return path
+}
+
+export async function uploadMediaAsset(
+  userId: string,
+  recordId: string,
+  category: 'cover' | 'attachment' | 'object' | 'avatar',
+  dataUrl: string,
+): Promise<{ path: string; signedUrl: string }> {
+  const path = await uploadDataUrl(userId, recordId, category, dataUrl)
+  const signedUrl = await refreshSignedMediaUrl(path)
+  if (!signedUrl) {
+    throw new Error('Image uploaded, but a temporary display link could not be generated. Try refreshing the page.')
+  }
+  return { path, signedUrl }
 }
 
 function objectDepth(object: CelestialObject, objects: CelestialObject[]) {
@@ -426,12 +571,15 @@ function objectDepth(object: CelestialObject, objects: CelestialObject[]) {
 }
 
 async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
+  resetCloudWorkspaceSessionState(userId)
   const client = requireSupabase()
-  await removeMedia([...pendingMediaRemovals])
+  await removeMediaBestEffort([...pendingMediaRemovals], userId)
   const previousProfileResult = await client.from('profiles').select('avatar_path').eq('id', userId).maybeSingle()
   if (previousProfileResult.error) throw previousProfileResult.error
-  let avatarPath = store.profile.avatarPath ?? null
-  if (store.profile.avatarImageData?.startsWith('data:')) {
+  let avatarPath = store.profile.avatarPath && isDurableOwnedMediaPath(store.profile.avatarPath, userId)
+    ? store.profile.avatarPath
+    : null
+  if (store.profile.avatarImageData && isDataImageUrl(store.profile.avatarImageData)) {
     avatarPath = await uploadDataUrl(userId, 'profile', 'avatar', store.profile.avatarImageData)
   }
   const preferencesPayload = {
@@ -455,8 +603,8 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
     .eq('id', userId)
     .select('id')
     .single())
-  if (previousProfileResult.data?.avatar_path !== avatarPath) {
-    await removeMedia([previousProfileResult.data?.avatar_path])
+  if (previousProfileResult.data?.avatar_path && previousProfileResult.data.avatar_path !== avatarPath) {
+    await removeMediaBestEffort([previousProfileResult.data.avatar_path], userId)
   }
 
   const collections = store.collections.map((collection) => ({
@@ -477,8 +625,10 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
   for (const universe of universes) {
     const previousUniverseResult = await client.from('universes').select('cover_image_path').eq('id', universe.id).maybeSingle()
     if (previousUniverseResult.error) throw previousUniverseResult.error
-    let coverPath = universe.coverImagePath ?? null
-    if (universe.coverImage.startsWith('data:')) {
+    let coverPath = universe.coverImagePath && isDurableOwnedMediaPath(universe.coverImagePath, userId)
+      ? universe.coverImagePath
+      : null
+    if (isDataImageUrl(universe.coverImage)) {
       coverPath = await uploadDataUrl(userId, universe.id, 'cover', universe.coverImage)
     }
     const row: Database['public']['Tables']['universes']['Insert'] = {
@@ -491,55 +641,59 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
       background_color: universe.backgroundColor,
       cover_image_path: coverPath,
       visibility: universe.visibility,
-      allow_remix: universe.allowRemix,
+      allow_remix: universe.visibility === 'public' ? universe.allowRemix : false,
       remix_from: universe.remixFrom ?? null,
       created_at: universe.createdAt,
       updated_at: universe.updatedAt,
     }
     ensureSuccess(await client.from('universes').upsert(row, { onConflict: 'id' }))
-    if (previousUniverseResult.data?.cover_image_path !== coverPath) {
-      await removeMedia([previousUniverseResult.data?.cover_image_path])
+    if (previousUniverseResult.data?.cover_image_path && previousUniverseResult.data.cover_image_path !== coverPath) {
+      await removeMediaBestEffort([previousUniverseResult.data.cover_image_path], userId)
     }
+
+    const existingObjectsResult = await client.from('celestial_objects').select('id,image_path,created_at').eq('universe_id', universe.id)
+    const existingObjects = assertNoError(existingObjectsResult)
+    const existingObjectMap = new Map(existingObjects.map((item) => [item.id, item]))
 
     for (const object of [...universe.objects].sort((a, b) => objectDepth(a, universe.objects) - objectDepth(b, universe.objects))) {
-        const previousObjectResult = await client.from('celestial_objects').select('image_path').eq('id', object.id).maybeSingle()
-        if (previousObjectResult.error) throw previousObjectResult.error
-        let imagePath = object.imagePath ?? null
-        if (object.imageData?.startsWith('data:')) {
-          imagePath = await uploadDataUrl(userId, `${universe.id}/${object.id}`, 'object', object.imageData)
-        }
-        const objectRow: Database['public']['Tables']['celestial_objects']['Insert'] = {
-          id: object.id,
-          universe_id: universe.id,
-          parent_id: object.parentId,
-          type: object.type,
-          name: object.name,
-          description: object.description,
-          notes: object.notes,
-          color: object.color,
-          size: object.size,
-          position: object.position,
-          has_atmosphere: object.hasAtmosphere,
-          image_path: imagePath,
-          tags: object.tags,
-          links: object.links,
-          created_at: universe.createdAt,
-          updated_at: universe.updatedAt,
-        }
-        ensureSuccess(await client.from('celestial_objects').upsert(objectRow, { onConflict: 'id' }))
-        if (previousObjectResult.data?.image_path !== imagePath) {
-          await removeMedia([previousObjectResult.data?.image_path])
-        }
+      const previousObject = existingObjectMap.get(object.id)
+      let imagePath = object.imagePath && isDurableOwnedMediaPath(object.imagePath, userId)
+        ? object.imagePath
+        : null
+      if (object.imageData && isDataImageUrl(object.imageData)) {
+        imagePath = await uploadDataUrl(userId, `${universe.id}/${object.id}`, 'object', object.imageData)
+      }
+      const objectRow: Database['public']['Tables']['celestial_objects']['Insert'] = {
+        id: object.id,
+        universe_id: universe.id,
+        parent_id: object.parentId,
+        type: object.type,
+        name: object.name,
+        description: object.description,
+        notes: object.notes,
+        color: object.color,
+        size: object.size,
+        position: object.position,
+        has_atmosphere: object.hasAtmosphere,
+        image_path: imagePath,
+        tags: object.tags,
+        links: object.links,
+        created_at: previousObject?.created_at ?? object.createdAt ?? universe.createdAt,
+        updated_at: universe.updatedAt,
+      }
+      ensureSuccess(await client.from('celestial_objects').upsert(objectRow, { onConflict: 'id' }))
+      if (previousObject?.image_path && previousObject.image_path !== imagePath) {
+        await removeMediaBestEffort([previousObject.image_path], userId)
+      }
     }
 
-    const objectRows = await client.from('celestial_objects').select('id,image_path').eq('universe_id', universe.id)
-    const existingObjectIds = assertNoError(objectRows).map((row) => row.id)
     const objectIds = new Set(universe.objects.map((object) => object.id))
-    const staleObjects = assertNoError(objectRows).filter((object) => !objectIds.has(object.id))
-    const staleObjectMedia = staleObjects.map((object) => object.image_path)
-    await removeMedia(staleObjectMedia)
-    for (const staleId of existingObjectIds.filter((id) => !objectIds.has(id))) {
-      ensureSuccess(await client.from('celestial_objects').delete().eq('id', staleId).eq('universe_id', universe.id))
+    const staleObjects = existingObjects.filter((object) => !objectIds.has(object.id))
+    for (const stale of staleObjects) {
+      ensureSuccess(await client.from('celestial_objects').delete().eq('id', stale.id).eq('universe_id', universe.id))
+    }
+    if (staleObjects.length) {
+      await removeMediaBestEffort(staleObjects.map((object) => object.image_path), userId)
     }
 
     const memberships = universe.collectionIds
@@ -555,26 +709,31 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
   }
 
   const staleUniverseIds = existingUniverseIds.filter((id) => !universeIds.has(id))
+  let staleUniverseMedia: string[] = []
   if (staleUniverseIds.length) {
     const [staleUniverseRows, staleObjectRows] = await Promise.all([
       client.from('universes').select('cover_image_path').eq('owner_id', userId).in('id', staleUniverseIds),
       client.from('celestial_objects').select('image_path').in('universe_id', staleUniverseIds),
     ])
-    const staleMedia = [
+    staleUniverseMedia = [
       ...assertNoError(staleUniverseRows).map((row) => row.cover_image_path),
       ...assertNoError(staleObjectRows).map((row) => row.image_path),
     ].filter((path): path is string => Boolean(path))
-    await removeMedia(staleMedia)
   }
-  for (const staleId of existingUniverseIds.filter((id) => !universeIds.has(id))) {
+  for (const staleId of staleUniverseIds) {
     ensureSuccess(await client.from('universes').delete().eq('id', staleId).eq('owner_id', userId))
+  }
+  if (staleUniverseMedia.length) {
+    await removeMediaBestEffort(staleUniverseMedia, userId)
   }
 
   const libraryRows = store.library.map(async (entry) => {
     const previousLibraryResult = await client.from('library_items').select('attachment_path').eq('id', entry.id).eq('owner_id', userId).maybeSingle()
     if (previousLibraryResult.error) throw previousLibraryResult.error
-    let attachmentPath = entry.attachmentPath ?? null
-    if (entry.imageData.startsWith('data:')) {
+    let attachmentPath = entry.attachmentPath && isDurableOwnedMediaPath(entry.attachmentPath, userId)
+      ? entry.attachmentPath
+      : null
+    if (isDataImageUrl(entry.imageData)) {
       attachmentPath = await uploadDataUrl(userId, entry.id, 'attachment', entry.imageData)
     }
     const row: Database['public']['Tables']['library_items']['Insert'] = {
@@ -594,18 +753,22 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
       updated_at: entry.updatedAt,
     }
     ensureSuccess(await client.from('library_items').upsert(row, { onConflict: 'id' }))
-    if (previousLibraryResult.data?.attachment_path !== attachmentPath) {
-      await removeMedia([previousLibraryResult.data?.attachment_path])
+    if (previousLibraryResult.data?.attachment_path && previousLibraryResult.data.attachment_path !== attachmentPath) {
+      await removeMediaBestEffort([previousLibraryResult.data.attachment_path], userId)
     }
   })
   await Promise.all(libraryRows)
   const oldLibraryRows = await client.from('library_items').select('id,attachment_path').eq('owner_id', userId)
   const libraryIds = new Set(store.library.map((entry) => entry.id))
   const staleLibraryRows = assertNoError(oldLibraryRows).filter((item) => !libraryIds.has(item.id))
-  const staleLibraryMedia = staleLibraryRows.map((row) => row.attachment_path).filter((path): path is string => Boolean(path))
-  await removeMedia(staleLibraryMedia)
   for (const row of staleLibraryRows) {
     ensureSuccess(await client.from('library_items').delete().eq('id', row.id).eq('owner_id', userId))
+  }
+  if (staleLibraryRows.length) {
+    await removeMediaBestEffort(
+      staleLibraryRows.map((row) => row.attachment_path).filter((path): path is string => Boolean(path)),
+      userId,
+    )
   }
 
   const oldCollections = await client.from('collections').select('id').eq('owner_id', userId)
@@ -615,20 +778,17 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
   }
 
   await synchronizeUserLinks(userId, 'bookmarks', store.bookmarks)
-  await synchronizeUserLinks(userId, 'likes', store.likes)
   await synchronizeFollows(userId, store.follows)
   await synchronizeVisits(userId, store.recentlyViewed)
 }
 
-async function synchronizeUserLinks(userId: string, table: 'bookmarks' | 'likes', values: string[]) {
+async function synchronizeUserLinks(userId: string, table: 'bookmarks', values: string[]) {
   const client = requireSupabase()
   const candidateUniverses = values.length
     ? assertNoError(await client.from('universes').select('id,owner_id,visibility').in('id', values))
     : []
   const validIds = candidateUniverses
-    .filter((universe) => table === 'bookmarks'
-      ? universe.visibility === 'public' || universe.owner_id === userId
-      : universe.visibility === 'public')
+    .filter((universe) => universe.visibility === 'public' || universe.owner_id === userId)
     .map((universe) => universe.id)
   const rows = validIds.map((universeId) => ({ user_id: userId, universe_id: universeId }))
   if (rows.length) ensureSuccess(await client.from(table).upsert(rows, { onConflict: 'user_id,universe_id' }))
@@ -641,10 +801,16 @@ async function synchronizeUserLinks(userId: string, table: 'bookmarks' | 'likes'
 
 async function synchronizeFollows(userId: string, values: string[]) {
   const client = requireSupabase()
-  const rows = values.filter((id) => id !== userId).map((followingId) => ({ follower_id: userId, following_id: followingId }))
+  const candidates = values.filter((id) => id && id !== userId)
+  const validProfiles = candidates.length
+    ? assertNoError(await client.from('profiles').select('id,public_profile').in('id', candidates))
+      .filter((profile) => profile.public_profile)
+      .map((profile) => profile.id)
+    : []
+  const rows = validProfiles.map((followingId) => ({ follower_id: userId, following_id: followingId }))
   if (rows.length) ensureSuccess(await client.from('follows').upsert(rows, { onConflict: 'follower_id,following_id' }))
   const existing = await client.from('follows').select('following_id').eq('follower_id', userId)
-  const savedIds = new Set(values)
+  const savedIds = new Set(validProfiles)
   for (const row of assertNoError(existing).filter((item) => !savedIds.has(item.following_id))) {
     ensureSuccess(await client.from('follows').delete().eq('follower_id', userId).eq('following_id', row.following_id))
   }
@@ -652,9 +818,12 @@ async function synchronizeFollows(userId: string, values: string[]) {
 
 async function synchronizeVisits(userId: string, values: string[]) {
   const client = requireSupabase()
-  const validIds = values.length
-    ? assertNoError(await client.from('universes').select('id').in('id', values)).map((row) => row.id)
+  const candidateUniverses = values.length
+    ? assertNoError(await client.from('universes').select('id,owner_id,visibility').in('id', values))
     : []
+  const validIds = candidateUniverses
+    .filter((universe) => universe.visibility === 'public' || universe.owner_id === userId)
+    .map((universe) => universe.id)
   const rows = validIds.map((universeId) => ({ user_id: userId, universe_id: universeId }))
   if (rows.length) ensureSuccess(await client.from('universe_visits').upsert(rows, { onConflict: 'user_id,universe_id' }))
   const existing = await client.from('universe_visits').select('universe_id').eq('user_id', userId)
@@ -689,7 +858,9 @@ export async function migrateLocalWorkspace(user: User, legacy: CosmicStore) {
   const uploadedPaths: string[] = []
   let migrationRequestStarted = false
   try {
-  let avatarPath = legacy.profile.avatarPath ?? ''
+  let avatarPath = legacy.profile.avatarPath && legacy.profile.avatarPath.startsWith(`${user.id}/`)
+    ? legacy.profile.avatarPath
+    : ''
   if (legacy.profile.avatarImageData?.startsWith('data:')) {
     avatarPath = await uploadDataUrl(user.id, 'profile', 'avatar', legacy.profile.avatarImageData)
     uploadedPaths.push(avatarPath)
@@ -697,13 +868,17 @@ export async function migrateLocalWorkspace(user: User, legacy: CosmicStore) {
   const universes = await Promise.all(legacy.universes
     .filter((universe) => universe.ownerId === legacy.profile.id)
     .map(async (universe) => {
-      let coverImagePath = universe.coverImagePath ?? ''
+      let coverImagePath = universe.coverImagePath && universe.coverImagePath.startsWith(`${user.id}/${universe.id}/`)
+        ? universe.coverImagePath
+        : ''
       if (universe.coverImage.startsWith('data:')) {
         coverImagePath = await uploadDataUrl(user.id, universe.id, 'cover', universe.coverImage)
         uploadedPaths.push(coverImagePath)
       }
       const objects = await Promise.all(universe.objects.map(async (object) => {
-        let imagePath = object.imagePath ?? ''
+        let imagePath = object.imagePath && object.imagePath.startsWith(`${user.id}/${universe.id}/${object.id}/`)
+          ? object.imagePath
+          : ''
         if (object.imageData?.startsWith('data:')) {
           imagePath = await uploadDataUrl(user.id, `${universe.id}/${object.id}`, 'object', object.imageData)
           uploadedPaths.push(imagePath)
@@ -720,7 +895,7 @@ export async function migrateLocalWorkspace(user: User, legacy: CosmicStore) {
         themeId: universe.themeId,
         backgroundColor: universe.backgroundColor,
         visibility: universe.visibility,
-        allowRemix: universe.allowRemix,
+        allowRemix: universe.visibility === 'public' ? universe.allowRemix : false,
         collectionIds: universe.collectionIds,
         objects,
         createdAt: universe.createdAt,
@@ -730,7 +905,9 @@ export async function migrateLocalWorkspace(user: User, legacy: CosmicStore) {
       }
     }))
   const library = await Promise.all(legacy.library.map(async (entry) => {
-    let attachmentPath = entry.attachmentPath ?? ''
+    let attachmentPath = entry.attachmentPath && entry.attachmentPath.startsWith(`${user.id}/${entry.id}/`)
+      ? entry.attachmentPath
+      : ''
     if (entry.imageData.startsWith('data:')) {
       attachmentPath = await uploadDataUrl(user.id, entry.id, 'attachment', entry.imageData)
       uploadedPaths.push(attachmentPath)
@@ -773,7 +950,7 @@ export async function migrateLocalWorkspace(user: User, legacy: CosmicStore) {
     }
     if (uploadedPaths.length) {
       try {
-        await removeMedia(uploadedPaths)
+        await removeMedia(uploadedPaths, user.id)
       } catch (cleanupError) {
         console.error('Could not remove uploaded files after an unsuccessful local-data migration.', cleanupError)
       }

@@ -136,3 +136,26 @@ test('restoring rejects malformed backup documents', () => {
     /not a Learniverse workspace backup/,
   )
 })
+
+test('sanitizing drops SVG data URLs and jpeg paths while normalizing nested restored fields', () => {
+  const source = workspace()
+  source.profile.avatarImageData = 'data:image/svg+xml;base64,PHN2Zz4='
+  source.profile.username = '!'
+  source.universes[0].coverImagePath = `${ownerId}/universe-one/cover.jpeg`
+  source.universes[0].visibility = 'invalid-visibility'
+  source.universes[0].allowRemix = true
+  source.universes[0].objects[0].size = 999
+  source.universes[0].objects[0].position = { x: 'bad', y: 2, z: null }
+  source.library[0].kind = 'unknown'
+
+  const restored = restoreWorkspaceBackup(JSON.stringify(source), ownerId)
+
+  assert.equal(restored.profile.avatarImageData, '')
+  assert.equal(restored.profile.username, 'explorer')
+  assert.equal(restored.universes[0].coverImagePath, undefined)
+  assert.equal(restored.universes[0].visibility, 'private')
+  assert.equal(restored.universes[0].allowRemix, false)
+  assert.equal(restored.universes[0].objects[0].size, 1)
+  assert.deepEqual(restored.universes[0].objects[0].position, { x: 0, y: 2, z: 0 })
+  assert.equal(restored.library[0].kind, 'note')
+})

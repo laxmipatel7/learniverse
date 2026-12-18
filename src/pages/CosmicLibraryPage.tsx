@@ -21,6 +21,8 @@ import {
 } from 'lucide-react'
 import CosmicImage from '../components/CosmicImage'
 import { getObjectTypeLabel, sampleUniverses, type LibraryEntry, type LibraryKind } from '../data/multiverse'
+import { ALLOWED_IMAGE_ACCEPT, safeExternalUrl, validateImageFile } from '../lib/validation.mjs'
+import { isDataImageUrl } from '../lib/media.mjs'
 import { useUniverseStore } from '../state/UniverseContext'
 
 const kinds: LibraryKind[] = ['idea', 'note', 'memory', 'project', 'research', 'story', 'collection']
@@ -45,7 +47,7 @@ function LibraryEntryForm({
   entry?: LibraryEntry
   initialObjectId: string
   onCancel: () => void
-  onSave: (draft: EntryDraft) => void
+  onSave: (draft: EntryDraft) => Promise<void>
 }) {
   const { store, cloudConfigured } = useUniverseStore()
   const [title, setTitle] = useState(entry?.title ?? '')
@@ -58,11 +60,13 @@ function LibraryEntryForm({
   const [links, setLinks] = useState(entry?.links.join('\n') ?? '')
   const [imageData, setImageData] = useState(entry?.imageData ?? '')
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const readImage = (file?: File) => {
     if (!file) return
-    if (!file.type.startsWith('image/') || file.size > 1_500_000) {
-      setError('Choose an image under 1.5 MB.')
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setError(validationError)
       return
     }
     const reader = new FileReader()
@@ -78,20 +82,29 @@ function LibraryEntryForm({
     reader.readAsDataURL(file)
   }
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    onSave({
-      title: title.trim(),
-      kind,
-      category: category.trim() || 'Unsorted',
-      description: description.trim(),
-      content: content.trim(),
-      tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 16),
-      objectId,
-      imageData,
-      attachmentPath: imageData ? entry?.attachmentPath : undefined,
-      links: links.split('\n').map((link) => link.trim()).filter(Boolean).slice(0, 12),
-    })
+    setError('')
+    setSaving(true)
+    const isNewDataUrl = isDataImageUrl(imageData)
+    try {
+      await onSave({
+        title: title.trim(),
+        kind,
+        category: category.trim() || 'Unsorted',
+        description: description.trim(),
+        content: content.trim(),
+        tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 16),
+        objectId,
+        imageData,
+        attachmentPath: imageData ? (isNewDataUrl ? undefined : entry?.attachmentPath) : undefined,
+        links: links.split('\n').map((link) => link.trim()).filter(Boolean).slice(0, 12),
+      })
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Could not save this library item. Please try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -104,16 +117,16 @@ function LibraryEntryForm({
       <label>Attach to a workspace item<select value={objectId} onChange={(event) => setObjectId(event.target.value)}><option value="">Keep this item unassigned</option>{(cloudConfigured ? store.universes : [...store.universes, ...sampleUniverses]).map((universe) => <optgroup key={universe.id} label={universe.name}>{universe.objects.map((object) => <option key={object.id} value={object.id}>{object.name} · {getObjectTypeLabel(object.type)}</option>)}</optgroup>)}</select><ChevronDown size={12} /></label>
       <label>Tags <span>Separate with commas</span><input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="idea, inspiration, revisit" /></label>
       <label>Related links <span>One URL per line</span><textarea rows={2} value={links} onChange={(event) => setLinks(event.target.value)} placeholder="https://..." /></label>
-      <label className="library-file-picker">Image attachment <span>Optional · maximum 1.5 MB · {cloudConfigured ? 'saved to your account' : 'saved on this device'}</span><input type="file" accept="image/*" onChange={(event) => readImage(event.target.files?.[0])} /></label>
-      {imageData && <div className="library-image-preview"><CosmicImage src={imageData} alt="Attached library image preview" /><button type="button" className="icon-action" onClick={() => setImageData('')} aria-label="Remove image"><X size={13} /></button></div>}
+      <label className="library-file-picker">Image attachment <span>Optional · JPG, PNG, WebP, GIF, or AVIF · max 1.5 MB · {cloudConfigured ? 'saved to your account' : 'saved on this device'}</span><input type="file" disabled={saving} accept={ALLOWED_IMAGE_ACCEPT} onChange={(event) => { readImage(event.target.files?.[0]); event.target.value = '' }} /></label>
+      {imageData && <div className="library-image-preview"><CosmicImage src={imageData} alt="Attached library image preview" storagePath={isDataImageUrl(imageData) ? undefined : entry?.attachmentPath} /><button type="button" className="icon-action" onClick={() => setImageData('')} aria-label="Remove image"><X size={13} /></button></div>}
       {error && <p className="inline-error" role="alert">{error}</p>}
-      <div className="library-form-actions"><button type="button" className="button button-glass" onClick={onCancel}>Cancel</button><button type="submit" className="button button-primary"><Check size={14} /> {entry ? 'Save changes' : 'Add to library'}</button></div>
+      <div className="library-form-actions"><button type="button" className="button button-glass" disabled={saving} onClick={onCancel}>Cancel</button><button type="submit" className="button button-primary" disabled={saving}><Check size={14} /> {saving ? 'Uploading & saving…' : entry ? 'Save changes' : 'Add to library'}</button></div>
     </form>
   )
 }
 
 export function CosmicLibraryPage() {
-  const { store, addLibraryEntry, updateLibraryEntry, deleteLibraryEntry, toggleLibraryFavorite, cloudConfigured } = useUniverseStore()
+  const { store, addLibraryEntry, updateLibraryEntry, deleteLibraryEntry, toggleLibraryFavorite, uploadImage, flushCloudSync, cloudConfigured } = useUniverseStore()
   const [searchParams] = useSearchParams()
   const initialObjectId = searchParams.get('objectId') ?? ''
   const [query, setQuery] = useState('')
@@ -121,7 +134,7 @@ export function CosmicLibraryPage() {
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [editing, setEditing] = useState<LibraryEntry | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState(Boolean(initialObjectId))
 
   const categories = [...new Set(store.library.map((entry) => entry.category).filter(Boolean))]
   const entries = useMemo(() => {
@@ -142,9 +155,27 @@ export function CosmicLibraryPage() {
     return null
   }
 
-  const saveEntry = (draft: EntryDraft) => {
-    if (editing) updateLibraryEntry(editing.id, draft)
-    else addLibraryEntry(draft)
+  const saveEntry = async (draft: EntryDraft) => {
+    let nextDraft = draft
+    if (editing) {
+      if (isDataImageUrl(draft.imageData)) {
+        const uploaded = await uploadImage(editing.id, 'attachment', draft.imageData)
+        nextDraft = { ...draft, imageData: uploaded.url, attachmentPath: uploaded.path }
+      }
+      updateLibraryEntry(editing.id, nextDraft)
+    } else {
+      const id = addLibraryEntry({ ...draft, imageData: isDataImageUrl(draft.imageData) ? '' : draft.imageData, attachmentPath: undefined })
+      if (isDataImageUrl(draft.imageData)) {
+        try {
+          const uploaded = await uploadImage(id, 'attachment', draft.imageData)
+          updateLibraryEntry(id, { imageData: uploaded.url, attachmentPath: uploaded.path })
+        } catch (uploadError) {
+          deleteLibraryEntry(id)
+          throw uploadError
+        }
+      }
+    }
+    await flushCloudSync()
     setEditing(null)
     setCreating(false)
   }
@@ -168,10 +199,15 @@ export function CosmicLibraryPage() {
             const attachedObject = entry.objectId ? objectName(entry.objectId) : null
             return (
               <article className={`library-entry-card${entry.imageData ? ' has-image' : ''}`} key={entry.id}>
-                {entry.imageData ? <CosmicImage src={entry.imageData} alt={entry.title} className="library-entry-image" /> : <div className={`library-entry-art kind-${entry.kind}`}><span className="library-entry-icon"><Icon size={20} /></span></div>}
+                {entry.imageData ? <CosmicImage src={entry.imageData} alt={entry.title} className="library-entry-image" storagePath={entry.attachmentPath} /> : <div className={`library-entry-art kind-${entry.kind}`}><span className="library-entry-icon"><Icon size={20} /></span></div>}
                 <div className="library-entry-content"><div className="library-entry-kicker"><span>{entry.kind.toUpperCase()}</span><span>{entry.category}</span></div><h2>{entry.title}</h2>{entry.description && <p>{entry.description}</p>}{entry.content && <blockquote>{entry.content}</blockquote>}
-                  {entry.tags.length > 0 && <div className="object-tag-row">{entry.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>}
-                  {entry.links.length > 0 && <div className="library-entry-links">{entry.links.map((link) => <a href={safeExternalUrl(link)} target="_blank" rel="noreferrer" key={link}><ExternalLink size={12} />{link}<ArrowUpRight size={11} /></a>)}</div>}
+                  {entry.tags.length > 0 && <div className="object-tag-row">{entry.tags.map((tag, index) => <span key={`${entry.id}-tag-${index}-${tag}`}>#{tag}</span>)}</div>}
+                  {entry.links.length > 0 && <div className="library-entry-links">{entry.links.map((link, index) => {
+                    const href = safeExternalUrl(link)
+                    return href
+                      ? <a href={href} target="_blank" rel="noreferrer" key={`${entry.id}-link-${index}-${link}`}><ExternalLink size={12} />{link}<ArrowUpRight size={11} /></a>
+                      : <span className="invalid-link" key={`${entry.id}-link-${index}-${link}`}><Link2 size={12} />{link}</span>
+                  })}</div>}
                   {entry.objectId && <div className="library-attachment">{attachedObject ? <Link to={`/planet/${entry.objectId}`}><Layers3 size={12} /> {attachedObject.name} <span>· ITEM</span><ArrowUpRight size={11} /></Link> : <span className="orphaned-attachment"><Link2 size={12} /> Attached item is no longer available</span>}</div>}
                   <footer><span>ADDED {new Date(entry.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}</span><div><button type="button" className={`icon-action${entry.favorite ? ' is-active' : ''}`} aria-label={entry.favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={entry.favorite} onClick={() => toggleLibraryFavorite(entry.id)}><Heart size={14} fill={entry.favorite ? 'currentColor' : 'none'} /></button><button type="button" className="icon-action" onClick={() => { setCreating(false); setEditing(entry) }} aria-label={`Edit ${entry.title}`}><SettingsIcon /></button><button type="button" className="icon-action danger-action" onClick={() => { if (window.confirm(`Delete “${entry.title}” from My Library?`)) deleteLibraryEntry(entry.id) }} aria-label={`Delete ${entry.title}`}><Trash2 size={14} /></button></div></footer>
                 </div>
@@ -185,15 +221,6 @@ export function CosmicLibraryPage() {
       <p className="library-storage-disclaimer"><Bookmark size={13} /> {cloudConfigured ? 'Your library syncs with your account.' : 'Your library is saved in this browser.'} Download a backup from Workspace Settings.</p>
     </div>
   )
-}
-
-function safeExternalUrl(link: string) {
-  try {
-    const url = new URL(link)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '#'
-  } catch {
-    return '#'
-  }
 }
 
 function SettingsIcon() {

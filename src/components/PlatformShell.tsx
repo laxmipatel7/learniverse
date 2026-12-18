@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { ArrowUpRight, BookOpen, Bookmark, CircleHelp, Compass, LogOut, Menu, Shapes, Settings2, X } from 'lucide-react'
+import CosmicImage from './CosmicImage'
 import { useUniverseStore } from '../state/UniverseContext'
 import { useAuth } from '../state/AuthContext'
 
@@ -67,7 +68,7 @@ export default function PlatformShell() {
           {configured && user ? (
             <>
               <Link className="account-chip" to="/profile">
-                <span className="account-avatar" style={{ backgroundColor: store.profile.avatarColor }}>{store.profile.avatar || store.profile.name.slice(0, 1)}</span>
+                <span className="account-avatar" style={{ backgroundColor: store.profile.avatarColor }}>{(store.profile.avatarUrl || store.profile.avatarImageData) ? <CosmicImage src={store.profile.avatarUrl || store.profile.avatarImageData || ''} alt={`${store.profile.name} profile`} storagePath={store.profile.avatarPath} /> : store.profile.avatar || store.profile.name.slice(0, 1)}</span>
                 <span className="account-name">{store.profile.name.split(' ')[0]}</span>
                 <ArrowUpRight size={13} />
               </Link>
@@ -75,7 +76,7 @@ export default function PlatformShell() {
             </>
           ) : configured ? <Link className="account-signin" to="/login">Sign in</Link> : (
             <Link className="account-chip" to="/profile" aria-label="My profile">
-              <span className="account-avatar" style={{ backgroundColor: store.profile.avatarColor }}>{store.profile.avatar || store.profile.name.slice(0, 1)}</span>
+              <span className="account-avatar" style={{ backgroundColor: store.profile.avatarColor }}>{(store.profile.avatarUrl || store.profile.avatarImageData) ? <CosmicImage src={store.profile.avatarUrl || store.profile.avatarImageData || ''} alt={`${store.profile.name} profile`} storagePath={store.profile.avatarPath} /> : store.profile.avatar || store.profile.name.slice(0, 1)}</span>
               <span className="account-name">{store.profile.name.split(' ')[0]}</span>
               <ArrowUpRight size={13} />
             </Link>

@@ -105,11 +105,16 @@ async function handleRequest(request: Request) {
     const signedUrls = new Map<string, string>()
     if (uniquePaths.length) {
       const signedResult = await admin.storage.from(bucket).createSignedUrls(uniquePaths, signedUrlLifetimeSeconds)
-      if (signedResult.error || !signedResult.data || signedResult.data.some((item) => item.error || !item.path || !item.signedUrl)) {
-        return jsonResponse({ error: 'Shared universe unavailable.' }, 503, origin)
-      }
-      for (const item of signedResult.data) {
-        if (item.path && item.signedUrl) signedUrls.set(item.path, item.signedUrl)
+      if (signedResult.error) {
+        console.warn('Could not sign shared universe media batch; returning universe without media.', signedResult.error.message)
+      } else if (signedResult.data) {
+        for (const item of signedResult.data) {
+          if (item.error) {
+            console.warn(`Skipping unavailable shared media asset (${item.path ?? 'unknown'}):`, item.error)
+            continue
+          }
+          if (item.path && item.signedUrl) signedUrls.set(item.path, item.signedUrl)
+        }
       }
     }
 

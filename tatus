@@ -1,0 +1,8 @@
+ index.html                    |   5 [32m+[m[31m-[m
+ src/data/multiverse.ts        |   3 [32m+[m
+ src/index.css                 |  48 [32m+++++[m[31m----[m
+ src/lib/supabase/workspace.ts | 240 [32m+++++++++++++++++++++++++++++++[m[31m-----------[m
+ src/lib/workspaceBackup.mjs   |  64 [32m++++++++++[m[31m-[m
+ src/main.tsx                  |   1 [32m+[m
+ src/pages/HomePage.tsx        |  66 [32m++++++++++[m[31m--[m
+ 7 files changed, 337 insertions(+), 90 deletions(-)

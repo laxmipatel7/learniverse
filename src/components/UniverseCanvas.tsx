@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { universeThemes, type CelestialObject, type UniverseDocument } from '../data/multiverse'
+import { sortObjectsTopologically } from '../lib/validation.mjs'
 
 type UniverseCanvasProps = {
   universe: UniverseDocument
@@ -63,10 +64,17 @@ function makeNebulaTexture(color: string) {
   canvas.height = 256
   const context = canvas.getContext('2d')
   if (!context) throw new Error('The browser could not create a nebula texture.')
+  const parsed = new THREE.Color('#9eb6cc')
+  try {
+    parsed.set(color)
+  } catch {
+    parsed.set('#9eb6cc')
+  }
+  const hex = `#${parsed.getHexString()}`
   const gradient = context.createRadialGradient(128, 128, 2, 128, 128, 126)
-  gradient.addColorStop(0, `${color}66`)
-  gradient.addColorStop(0.34, `${color}25`)
-  gradient.addColorStop(1, `${color}00`)
+  gradient.addColorStop(0, `${hex}66`)
+  gradient.addColorStop(0.34, `${hex}25`)
+  gradient.addColorStop(1, `${hex}00`)
   context.fillStyle = gradient
   context.fillRect(0, 0, 256, 256)
   return new THREE.CanvasTexture(canvas)
@@ -78,7 +86,7 @@ function setMaterialEmissive(object: THREE.Object3D, active: boolean) {
   if (material?.emissive) material.emissiveIntensity = active ? 0.36 : 0
 }
 
-function createObjectGroup(item: CelestialObject, seed: number, scene: THREE.Scene) {
+function createObjectGroup(item: CelestialObject, seed: number) {
   const group = new THREE.Group()
   group.name = item.name
   group.userData.objectId = item.id
@@ -147,13 +155,13 @@ function createObjectGroup(item: CelestialObject, seed: number, scene: THREE.Sce
       map: makeNebulaTexture(item.color),
       color: item.color,
       transparent: true,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
-      opacity: 0.3,
+      opacity: 0.42,
     }))
-    glow.scale.set(item.size * 8, item.size * 8, 1)
+    glow.scale.set(item.size * 7.2, item.size * 7.2, 1)
     group.add(glow)
-    scene.add(new THREE.PointLight(item.color, 5, 28, 2))
+    group.add(new THREE.PointLight(item.color, 5, 28, 2))
   }
   return { group, clickable: sphere }
 }
@@ -168,7 +176,11 @@ function UniverseCanvas({
   const hostRef = useRef<HTMLDivElement>(null)
   const selectRef = useRef(onSelect)
   const selectedRef = useRef(selectedObjectId)
+  const reducedMotionRef = useRef(reducedMotion)
   const sceneObjectsRef = useRef(universe.objects)
+  const groupsRef = useRef(new Map<string, THREE.Group>())
+  const controlsRef = useRef<OrbitControls | null>(null)
+  const renderOnceRef = useRef<(() => void) | null>(null)
   const sceneSignature = JSON.stringify(universe.objects.map((object) => [
     object.id,
     object.parentId,
@@ -176,9 +188,6 @@ function UniverseCanvas({
     object.color,
     object.size,
     object.hasAtmosphere,
-    object.position.x,
-    object.position.y,
-    object.position.z,
   ]))
   const sceneBackground = universeThemes.find((theme) => theme.id === universe.themeId)?.background ?? '#f1f3f1'
   const [canvasFailure, setCanvasFailure] = useState<{
@@ -186,7 +195,6 @@ function UniverseCanvas({
     name: string
     backgroundColor: string
     sceneSignature: string
-    reducedMotion: boolean
     message: string
   } | null>(null)
   const canvasError = canvasFailure
@@ -194,17 +202,34 @@ function UniverseCanvas({
     && canvasFailure.name === universe.name
     && canvasFailure.backgroundColor === sceneBackground
     && canvasFailure.sceneSignature === sceneSignature
-    && canvasFailure.reducedMotion === reducedMotion
     ? canvasFailure.message
     : ''
 
   useEffect(() => {
     selectRef.current = onSelect
     selectedRef.current = selectedObjectId
+    renderOnceRef.current?.()
   }, [onSelect, selectedObjectId])
 
   useEffect(() => {
+    reducedMotionRef.current = reducedMotion
+    if (controlsRef.current) {
+      controlsRef.current.enableDamping = !reducedMotion
+      controlsRef.current.update()
+    }
+    renderOnceRef.current?.()
+  }, [reducedMotion])
+
+  useEffect(() => {
     sceneObjectsRef.current = universe.objects
+    for (const item of universe.objects) {
+      const group = groupsRef.current.get(item.id)
+      if (group) {
+        group.name = item.name
+        group.position.set(item.position.x, item.position.y, item.position.z)
+      }
+    }
+    renderOnceRef.current?.()
   }, [universe.objects])
 
   useEffect(() => {
@@ -222,7 +247,6 @@ function UniverseCanvas({
         name: universe.name,
         backgroundColor: sceneBackground,
         sceneSignature,
-        reducedMotion,
         message: '3D rendering is unavailable in this browser. You can still edit every object from the hierarchy.',
       }
       const failureTimer = window.setTimeout(() => setCanvasFailure(failure), 0)
@@ -243,30 +267,45 @@ function UniverseCanvas({
     renderer.domElement.setAttribute('role', 'img')
 
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = true
+    controls.enableDamping = !reducedMotionRef.current
     controls.dampingFactor = 0.075
     controls.minDistance = 4.5
     controls.maxDistance = 35
     controls.maxPolarAngle = Math.PI * 0.88
+    controlsRef.current = controls
     scene.add(new THREE.AmbientLight('#fffaf5', 1.2))
     scene.add(new THREE.HemisphereLight('#f5f3ed', '#a8a9a0', 0.75))
 
     const groups = new Map<string, THREE.Group>()
     const clickableObjects: THREE.Object3D[] = []
-    const sortedObjects = [...sceneObjects].sort((a, b) => {
-      if (a.type === 'star') return -1
-      if (b.type === 'star') return 1
-      return a.parentId === b.id ? 1 : b.parentId === a.id ? -1 : 0
-    })
+    const sortedObjects = sortObjectsTopologically(sceneObjects)
     sortedObjects.forEach((item, index) => {
-      const { group, clickable } = createObjectGroup(item, index + item.id.length, scene)
+      const { group, clickable } = createObjectGroup(item, index + item.id.length)
       const parent = item.parentId ? groups.get(item.parentId) : undefined
       if (parent) parent.add(group)
       else scene.add(group)
       groups.set(item.id, group)
       clickableObjects.push(clickable)
-
     })
+    groupsRef.current = groups
+
+    const renderFrame = () => {
+      for (const item of sceneObjectsRef.current) {
+        const group = groups.get(item.id)
+        if (group) {
+          const mesh = group.children.find((child) => child instanceof THREE.Mesh)
+          if (mesh) setMaterialEmissive(mesh, item.id === selectedRef.current)
+        }
+      }
+      if (!reducedMotionRef.current) controls.update()
+      renderer.render(scene, camera)
+    }
+    renderOnceRef.current = renderFrame
+
+    const onControlsChange = () => {
+      if (reducedMotionRef.current) renderer.render(scene, camera)
+    }
+    controls.addEventListener('change', onControlsChange)
 
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
@@ -298,26 +337,23 @@ function UniverseCanvas({
       camera.aspect = width / height
       camera.updateProjectionMatrix()
       renderer.setSize(width, height)
+      renderFrame()
     }
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
     renderer.setAnimationLoop(() => {
-      for (const item of sceneObjects) {
-        const group = groups.get(item.id)
-        if (group) {
-          const mesh = group.children.find((child) => child instanceof THREE.Mesh)
-          if (mesh) setMaterialEmissive(mesh, item.id === selectedRef.current)
-        }
-      }
-      controls.update()
-      renderer.render(scene, camera)
+      if (!reducedMotionRef.current) renderFrame()
     })
 
     return () => {
       observer.disconnect()
       renderer.setAnimationLoop(null)
+      controls.removeEventListener('change', onControlsChange)
       controls.dispose()
+      controlsRef.current = null
+      renderOnceRef.current = null
+      groupsRef.current = new Map()
       renderer.domElement.removeEventListener('pointerdown', pointerDown)
       renderer.domElement.removeEventListener('pointerup', pointerUp)
       scene.traverse((child) => {
@@ -334,7 +370,7 @@ function UniverseCanvas({
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [universe.id, universe.name, sceneBackground, sceneSignature, reducedMotion])
+  }, [universe.id, universe.name, sceneBackground, sceneSignature])
 
   if (canvasError) {
     return (

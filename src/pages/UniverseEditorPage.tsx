@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -19,6 +19,7 @@ import { useReducedMotion } from 'motion/react'
 import CosmicImage from '../components/CosmicImage'
 import UniverseCanvas from '../components/LazyUniverseCanvas'
 import { getObjectTypeLabel, universeThemes, type CelestialType, type Visibility } from '../data/multiverse'
+import { ALLOWED_IMAGE_ACCEPT, validateImageFile } from '../lib/validation.mjs'
 import { useUniverseStore } from '../state/UniverseContext'
 
 const objectKinds: { type: CelestialType; label: string }[] = [
@@ -32,7 +33,7 @@ export default function UniverseEditorPage() {
   const { universeId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { store, storageError, updateUniverse, deleteUniverse, addObject, updateObject, deleteObject, updatePreferences } = useUniverseStore()
+  const { store, storageError, cloudError, cloudSyncing, updateUniverse, deleteUniverse, addObject, updateObject, deleteObject, updatePreferences, uploadImage, flushCloudSync } = useUniverseStore()
   const universe = store.universes.find((item) => item.id === universeId)
   const reducedMotion = useReducedMotion()
   const guided = searchParams.get('guided') === '1'
@@ -41,7 +42,16 @@ export default function UniverseEditorPage() {
   const [tourActionDone, setTourActionDone] = useState(false)
   const [selectedId, setSelectedId] = useState(searchParams.get('objectId') ?? '')
   const [savedLabel, setSavedLabel] = useState('')
+  const [coverImageError, setCoverImageError] = useState('')
+  const [coverUploading, setCoverUploading] = useState(false)
   const [objectImageError, setObjectImageError] = useState('')
+  const [objectUploading, setObjectUploading] = useState(false)
+  const saveTimerRef = useRef<number | null>(null)
+  const activeSaveError = storageError || cloudError
+
+  useEffect(() => () => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+  }, [])
   const selected = universe?.objects.find((item) => item.id === selectedId) ?? universe?.objects.find((item) => item.type === 'star')
   const theme = universeThemes.find((item) => item.id === universe?.themeId) ?? universeThemes[0]
   const availableParents = universe?.objects.filter((item) => item.type === 'planet') ?? []
@@ -67,8 +77,12 @@ export default function UniverseEditorPage() {
   }
 
   const saved = () => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     setSavedLabel('Saved')
-    window.setTimeout(() => setSavedLabel(''), 1800)
+    saveTimerRef.current = window.setTimeout(() => {
+      setSavedLabel('')
+      saveTimerRef.current = null
+    }, 1800)
   }
 
   const setUniverseField = (field: 'name' | 'description' | 'category' | 'themeId' | 'visibility' | 'allowRemix', value: string | boolean) => {
@@ -107,20 +121,65 @@ export default function UniverseEditorPage() {
     saved()
   }
 
-  const chooseObjectImage = (file?: File) => {
+  const chooseCoverImage = (file?: File) => {
     if (!file) return
-    if (!file.type.startsWith('image/') || file.size > 1_500_000) {
-      setObjectImageError('Choose an image under 1.5 MB.')
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setCoverImageError(validationError)
       return
     }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setCoverImageError('This image could not be read. Try a different file.')
+        return
+      }
+      const dataUrl = reader.result
+      setCoverImageError('')
+      setCoverUploading(true)
+      void uploadImage(universe.id, 'cover', dataUrl)
+        .then(async (uploaded) => {
+          updateUniverse(universe.id, { coverImage: uploaded.url, coverImagePath: uploaded.path })
+          await flushCloudSync()
+          saved()
+        })
+        .catch((error: unknown) => {
+          setCoverImageError(error instanceof Error ? error.message : 'Cover image upload failed. Please try again.')
+        })
+        .finally(() => setCoverUploading(false))
+    }
+    reader.onerror = () => setCoverImageError('This image could not be read. Try a different file.')
+    reader.readAsDataURL(file)
+  }
+
+  const chooseObjectImage = (file?: File) => {
+    if (!file || !selected) return
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setObjectImageError(validationError)
+      return
+    }
+    const targetObjectId = selected.id
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result !== 'string') {
         setObjectImageError('This image could not be read. Try a different file.')
         return
       }
-      updateSelected({ imageData: reader.result, imagePath: undefined })
+      const dataUrl = reader.result
       setObjectImageError('')
+      setObjectUploading(true)
+      void uploadImage(`${universe.id}/${targetObjectId}`, 'object', dataUrl)
+        .then(async (uploaded) => {
+          updateObject(universe.id, targetObjectId, { imageData: uploaded.url, imagePath: uploaded.path })
+          await flushCloudSync()
+          if (guided && tourStep === 3) setTourActionDone(true)
+          saved()
+        })
+        .catch((error: unknown) => {
+          setObjectImageError(error instanceof Error ? error.message : 'Image upload failed. Please try again.')
+        })
+        .finally(() => setObjectUploading(false))
     }
     reader.onerror = () => setObjectImageError('This image could not be read. Try a different file.')
     reader.readAsDataURL(file)
@@ -143,13 +202,13 @@ export default function UniverseEditorPage() {
     <div className="universe-editor-page">
       <header className="editor-topbar">
         <Link to="/my-universes" className="back-link"><ArrowLeft size={14} /> My workspaces</Link>
-        <div className="editor-save-status"><span className="save-status-dot" /><span>{storageError ? 'Could not save your changes' : savedLabel || 'All changes save automatically'}</span></div>
+        <div className="editor-save-status"><span className="save-status-dot" /><span>{activeSaveError ? 'Could not save your changes' : cloudSyncing ? 'Syncing changes…' : savedLabel || 'All changes save automatically'}</span></div>
         <div className="editor-top-actions">
           <Link className="button button-glass editor-preview-button" to={`/universe/${universe.id}`}><Eye size={14} /> Preview workspace <ArrowUpRight size={13} /></Link>
           <button type="button" className="button button-primary editor-done-button" onClick={() => navigate(`/universe/${universe.id}`)}><Check size={14} /> Done</button>
         </div>
       </header>
-      {storageError && <p className="editor-storage-error" role="alert"><Shield size={14} /> {storageError} Your changes may not survive a refresh.</p>}
+      {activeSaveError && <p className="editor-storage-error" role="alert"><Shield size={14} /> {activeSaveError} Your changes may not survive a refresh.</p>}
       {guided && <section className="creator-guided-tour" aria-live="polite">
         <div className="guided-tour-progress"><span>EDITOR WALKTHROUGH</span><strong>{String(tourStep + 1).padStart(2, '0')} / 05</strong><i style={{ width: `${((tourStep + 1) / tourSteps.length) * 100}%` }} /></div>
         <div className="guided-tour-copy"><div><span className="guide-step-number">{String(tourStep + 1).padStart(2, '0')}</span><span><h2>{currentTourStep.title}</h2><p>{currentTourStep.description}</p></span></div>
@@ -168,6 +227,9 @@ export default function UniverseEditorPage() {
             <label className="editor-label">Category<input aria-label="Workspace category" maxLength={40} value={universe.category} onChange={(event) => setUniverseField('category', event.target.value)} /></label>
             <label className="editor-label">Color palette<select aria-label="Color palette" value={universe.themeId} onChange={(event) => setUniverseField('themeId', event.target.value)}>{universeThemes.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><ChevronDown size={12} /></label>
             <div className="editor-theme-preview" style={{ '--theme-color': theme.color, '--theme-bg': theme.background } as CSSProperties}><span /><small>{theme.name} palette</small></div>
+            <label className="editor-label">Cover image<input type="file" disabled={coverUploading} accept={ALLOWED_IMAGE_ACCEPT} onChange={(event) => { chooseCoverImage(event.target.files?.[0]); event.target.value = '' }} /><small>{coverUploading ? 'Uploading cover image…' : 'Optional · JPG, PNG, WebP, GIF, or AVIF · max 1.5 MB'}</small></label>
+            {coverImageError && <p className="inline-error" role="alert">{coverImageError}</p>}
+            {universe.coverImage && <div className="editor-object-image-preview"><CosmicImage src={universe.coverImage} alt={`${universe.name} cover preview`} storagePath={universe.coverImagePath} /><button type="button" className="icon-action" onClick={() => { updateUniverse(universe.id, { coverImage: '', coverImagePath: undefined }); saved() }} aria-label={`Remove cover image from ${universe.name}`}><Trash2 size={13} /></button></div>}
           </section>
           <section className={`editor-section visibility-settings${guided && currentTourStep.target === 'visibility' ? ' guided-tour-target' : ''}`}>
             <div className="editor-section-title"><span>02</span><h2>Sharing</h2></div>
@@ -207,9 +269,9 @@ export default function UniverseEditorPage() {
                   <label className="editor-label">Object name<input maxLength={42} value={selected.name} onChange={(event) => updateSelected({ name: event.target.value })} /></label>
                   <label className="editor-label">Description<textarea rows={2} maxLength={220} value={selected.description} onChange={(event) => updateSelected({ description: event.target.value })} placeholder="What makes this object special?" /></label>
                   <label className="editor-label">Notes<textarea rows={3} maxLength={900} value={selected.notes} onChange={(event) => updateSelected({ notes: event.target.value })} placeholder="Add a memory, context, or idea..." /></label>
-                  <label className="editor-label">Item image<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => chooseObjectImage(event.target.files?.[0])} /><small>Optional · maximum 1.5 MB</small></label>
+                  <label className="editor-label">Item image<input type="file" disabled={objectUploading} accept={ALLOWED_IMAGE_ACCEPT} onChange={(event) => { chooseObjectImage(event.target.files?.[0]); event.target.value = '' }} /><small>{objectUploading ? 'Uploading image…' : 'Optional · JPG, PNG, WebP, GIF, or AVIF · max 1.5 MB'}</small></label>
                   {objectImageError && <p className="inline-error" role="alert">{objectImageError}</p>}
-                  {selected.imageData && <div className="editor-object-image-preview"><CosmicImage src={selected.imageData} alt={`${selected.name} media preview`} /><button type="button" className="icon-action" onClick={() => updateSelected({ imageData: '', imagePath: undefined })} aria-label={`Remove image from ${selected.name}`}><Trash2 size={13} /></button></div>}
+                  {selected.imageData && <div className="editor-object-image-preview"><CosmicImage src={selected.imageData} alt={`${selected.name} media preview`} storagePath={selected.imagePath} /><button type="button" className="icon-action" onClick={() => updateSelected({ imageData: '', imagePath: undefined })} aria-label={`Remove image from ${selected.name}`}><Trash2 size={13} /></button></div>}
                   <div className="editor-inline-fields"><label className="editor-label">Color<input type="color" value={selected.color} onChange={(event) => updateSelected({ color: event.target.value })} /></label><label className="editor-label">Size<input type="number" min="0.1" max="4" step="0.05" value={selected.size} onChange={(event) => updateSelected({ size: Math.max(0.1, Math.min(4, Number(event.target.value) || 0.1)) })} /></label></div>
                   <div className="editor-position-block"><span>POSITION</span><div>{(['x', 'y', 'z'] as const).map((axis) => <label key={axis}>{axis.toUpperCase()}<input type="number" step="0.1" value={selected.position[axis]} onChange={(event) => updateSelected({ position: { ...selected.position, [axis]: Number(event.target.value) || 0 } })} /></label>)}</div></div>
                   <label className="editor-label">Tags <small>Separate with commas</small><input value={selected.tags.join(', ')} onChange={(event) => updateSelected({ tags: event.target.value.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 12) })} placeholder="memory, ocean, idea" /></label>

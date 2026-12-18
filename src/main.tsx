@@ -5,6 +5,7 @@ import { UniverseProvider } from './state/UniverseContext'
 import { AuthProvider } from './state/AuthContext'
 import './index.css'
 import './workspace.css'
+import './polish.css'
 import App from './App.tsx'
 
 createRoot(document.getElementById('root')!).render(

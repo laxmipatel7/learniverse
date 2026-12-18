@@ -17,11 +17,21 @@ import {
 } from '../data/multiverse'
 import { useAuth } from './AuthContext'
 import {
+  fetchUniverseLikeCounts,
   hasCompletedLocalMigration,
   loadCloudWorkspace,
   migrateLocalWorkspace,
   persistCloudWorkspace,
+  resetCloudWorkspaceSessionState,
+  setUniverseLike,
+  uploadMediaAsset,
 } from '../lib/supabase/workspace'
+import {
+  computeOptimisticLikeTransition,
+  normalizeLikeCount,
+  resolveUniverseLikeCount,
+  workspaceSyncSnapshot,
+} from '../lib/likes.mjs'
 
 const STORAGE_KEY = 'learniverse-cosmos-v1'
 const emptyStore: CosmicStore = {
@@ -38,7 +48,7 @@ const emptyStore: CosmicStore = {
 
 type UniversePatch = Partial<Pick<
   UniverseDocument,
-  'name' | 'description' | 'category' | 'themeId' | 'backgroundColor' | 'coverImage' | 'visibility' | 'allowRemix' | 'collectionIds' | 'objects' | 'updatedAt'
+  'name' | 'description' | 'category' | 'themeId' | 'backgroundColor' | 'coverImage' | 'coverImagePath' | 'visibility' | 'allowRemix' | 'collectionIds' | 'objects' | 'updatedAt'
 >>
 
 type NewLibraryEntry = Pick<LibraryEntry, 'title' | 'kind' | 'category' | 'description' | 'content' | 'tags' | 'objectId' | 'imageData' | 'attachmentPath' | 'links'>
@@ -50,7 +60,15 @@ type UniverseContextValue = {
   cloudLoading: boolean
   cloudLoadError: string | null
   cloudError: string | null
+  cloudSyncing: boolean
   retryCloudSync: () => void
+  flushCloudSync: () => Promise<void>
+  restoreStore: (nextStore: CosmicStore) => void
+  uploadImage: (
+    recordId: string,
+    category: 'cover' | 'attachment' | 'object' | 'avatar',
+    dataUrl: string,
+  ) => Promise<{ path?: string; url: string }>
   localMigrationAvailable: boolean
   localMigrationCounts: { universes: number; library: number }
   migrationDismissed: boolean
@@ -61,13 +79,16 @@ type UniverseContextValue = {
   createUniverse: (name: string, description: string, category: string, themeId: string) => string
   updateUniverse: (universeId: string, patch: UniversePatch) => void
   deleteUniverse: (universeId: string) => void
-  duplicateUniverse: (universeId: string, remix?: boolean) => string
+  duplicateUniverse: (universeId: string, remix?: boolean, sourceUniverse?: UniverseDocument) => string | null
   addObject: (universeId: string, type: CelestialType, parentId?: string | null) => string
   updateObject: (universeId: string, objectId: string, patch: Partial<CelestialObject>) => void
   deleteObject: (universeId: string, objectId: string) => void
   recordUniverseVisit: (universeId: string) => void
   toggleBookmark: (universeId: string) => void
-  toggleLike: (universeId: string) => void
+  toggleLike: (universeId: string, knownCount?: number) => void
+  registerLikeCounts: (universes: UniverseDocument[]) => void
+  getLikeCount: (universe: Pick<UniverseDocument, 'id' | 'likeCount'>) => number
+  isLikePending: (universeId: string) => boolean
   toggleFollow: (creatorId: string) => void
   updateProfile: (patch: Partial<CreatorProfile>) => void
   updatePreferences: (patch: Partial<CosmicStore['preferences']>) => void
@@ -101,10 +122,78 @@ function isUniverse(value: unknown): value is LegacyStoredUniverse {
     && typeof value.updatedAt === 'string'
 }
 
+const validObjectTypes = new Set<CelestialType>(['star', 'planet', 'moon', 'ring', 'nebula'])
+const validLibraryKinds = new Set<LibraryKind>(['idea', 'note', 'memory', 'project', 'research', 'story', 'collection'])
+
+function sanitizeLocalObject(value: unknown): CelestialObject | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string') return null
+  const position = isRecord(value.position) ? value.position : {}
+  const type = typeof value.type === 'string' && validObjectTypes.has(value.type as CelestialType)
+    ? (value.type as CelestialType)
+    : 'planet'
+  return {
+    id: value.id,
+    parentId: typeof value.parentId === 'string' ? value.parentId : null,
+    type,
+    name: value.name,
+    description: typeof value.description === 'string' ? value.description : '',
+    notes: typeof value.notes === 'string' ? value.notes : '',
+    color: typeof value.color === 'string' ? value.color : '#91b6d6',
+    size: typeof value.size === 'number' && Number.isFinite(value.size) && value.size > 0 && value.size <= 10 ? value.size : 1,
+    position: {
+      x: typeof position.x === 'number' && Number.isFinite(position.x) ? position.x : 0,
+      y: typeof position.y === 'number' && Number.isFinite(position.y) ? position.y : 0,
+      z: typeof position.z === 'number' && Number.isFinite(position.z) ? position.z : 0,
+    },
+    hasAtmosphere: value.hasAtmosphere === true,
+    imageData: typeof value.imageData === 'string' ? value.imageData : undefined,
+    imagePath: typeof value.imagePath === 'string' ? value.imagePath : undefined,
+    tags: Array.isArray(value.tags) ? value.tags.filter((tag): tag is string => typeof tag === 'string') : [],
+    links: Array.isArray(value.links) ? value.links.filter((link): link is string => typeof link === 'string') : [],
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : undefined,
+    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : undefined,
+  }
+}
+
+function sanitizeLocalLibraryEntry(value: unknown): LibraryEntry | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string') return null
+  const kind = typeof value.kind === 'string' && validLibraryKinds.has(value.kind as LibraryKind)
+    ? (value.kind as LibraryKind)
+    : 'note'
+  const fallbackTime = timestamp()
+  return {
+    id: value.id,
+    title: value.title,
+    kind,
+    category: typeof value.category === 'string' ? value.category : 'Unsorted',
+    description: typeof value.description === 'string' ? value.description : '',
+    content: typeof value.content === 'string' ? value.content : '',
+    tags: Array.isArray(value.tags) ? value.tags.filter((tag): tag is string => typeof tag === 'string') : [],
+    objectId: typeof value.objectId === 'string' ? value.objectId : '',
+    imageData: typeof value.imageData === 'string' ? value.imageData : '',
+    attachmentPath: typeof value.attachmentPath === 'string' ? value.attachmentPath : undefined,
+    links: Array.isArray(value.links) ? value.links.filter((link): link is string => typeof link === 'string') : [],
+    favorite: value.favorite === true,
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : fallbackTime,
+    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : fallbackTime,
+  }
+}
+
 function stripLegacyShareToken(universe: LegacyStoredUniverse): UniverseDocument {
   const safeUniverse = { ...universe }
   delete safeUniverse.shareToken
-  return safeUniverse
+  const visibility = isVisibility(safeUniverse.visibility) ? safeUniverse.visibility : 'private'
+  return {
+    ...safeUniverse,
+    visibility,
+    allowRemix: visibility === 'public' && safeUniverse.allowRemix === true,
+    collectionIds: Array.isArray(safeUniverse.collectionIds)
+      ? safeUniverse.collectionIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    objects: Array.isArray(safeUniverse.objects)
+      ? safeUniverse.objects.map(sanitizeLocalObject).filter((item): item is CelestialObject => item !== null)
+      : [],
+  }
 }
 
 function readStore(): CosmicStore {
@@ -123,9 +212,9 @@ function readStore(): CosmicStore {
       universes: Array.isArray(parsed.universes)
         ? parsed.universes.filter(isUniverse).map(stripLegacyShareToken)
         : [],
-      library: Array.isArray(parsed.library) ? parsed.library.filter((entry): entry is LibraryEntry =>
-        isRecord(entry) && typeof entry.id === 'string' && typeof entry.title === 'string',
-      ) : [],
+      library: Array.isArray(parsed.library)
+        ? parsed.library.map(sanitizeLocalLibraryEntry).filter((entry): entry is LibraryEntry => entry !== null)
+        : [],
       bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter((id): id is string => typeof id === 'string') : [],
       likes: Array.isArray(parsed.likes) ? parsed.likes.filter((id): id is string => typeof id === 'string') : [],
       follows: Array.isArray(parsed.follows) ? parsed.follows.filter((id): id is string => typeof id === 'string') : [],
@@ -177,15 +266,19 @@ function hasLegacyWorkspaceContent(store: CosmicStore) {
     || collectionsChanged
 }
 
-function remapObjects(objects: CelestialObject[]) {
+function remapObjects(objects: CelestialObject[], createdAt: string) {
   const ids = new Map(objects.map((item) => [item.id, createId(item.type)]))
   return objects.map((item) => ({
     ...item,
     id: ids.get(item.id)!,
     parentId: item.parentId ? ids.get(item.parentId) ?? null : null,
     position: { ...item.position },
+    imagePath: undefined,
+    imageData: item.imageData?.startsWith('data:') ? item.imageData : '',
     tags: [...item.tags],
     links: [...item.links],
+    createdAt,
+    updatedAt: createdAt,
   }))
 }
 
@@ -193,70 +286,127 @@ const UniverseContext = createContext<UniverseContextValue | null>(null)
 
 export function UniverseProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState(readStore)
+  const storeRef = useRef(store)
   const legacyStore = useRef(store)
   const [storageError, setStorageError] = useState<string | null>(null)
   const [cloudLoading, setCloudLoading] = useState(false)
   const [cloudLoadError, setCloudLoadError] = useState<string | null>(null)
   const [cloudError, setCloudError] = useState<string | null>(null)
+  const [cloudSyncing, setCloudSyncing] = useState(false)
   const [cloudReady, setCloudReady] = useState(false)
   const [cloudRetry, setCloudRetry] = useState(0)
+  const [cloudLoadRetry, setCloudLoadRetry] = useState(0)
   const [localMigrationAvailable, setLocalMigrationAvailable] = useState(false)
   const [localMigrationCounts, setLocalMigrationCounts] = useState({ universes: 0, library: 0 })
   const [migrationDismissed, setMigrationDismissed] = useState(false)
   const [migrationError, setMigrationError] = useState<string | null>(null)
   const [migrationStatus, setMigrationStatus] = useState<string | null>(null)
+  const [likeCounts, setLikeCounts] = useState<Record<string, number>>({})
+  const [pendingLikes, setPendingLikes] = useState<Record<string, boolean>>({})
+  const likeCountsRef = useRef<Record<string, number>>({})
+  const inFlightLikes = useRef<Set<string>>(new Set())
   const lastCloudSnapshot = useRef('')
   const cloudSaveQueue = useRef<Promise<void>>(Promise.resolve())
+  const pendingCloudTimer = useRef<number | null>(null)
+  const activeSessionGeneration = useRef(0)
   const { configured: cloudConfigured, loading: authLoading, user } = useAuth()
 
   useEffect(() => {
-    if (cloudConfigured) return
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
-      setStorageError(null)
-    } catch (error) {
-      console.error('Could not save your Learniverse creations to this browser.', error)
-      setStorageError('Local storage is unavailable or full. Changes in this session may not persist.')
-    }
+    storeRef.current = store
   }, [store])
 
   useEffect(() => {
+    likeCountsRef.current = likeCounts
+  }, [likeCounts])
+
+  useEffect(() => {
+    if (cloudConfigured) return
+    let nextError: string | null = null
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
+    } catch (error) {
+      console.error('Could not save your Learniverse creations to this browser.', error)
+      nextError = 'Local storage is unavailable or full. Changes in this session may not persist.'
+    }
+    const timer = window.setTimeout(() => setStorageError(nextError), 0)
+    return () => window.clearTimeout(timer)
+  }, [cloudConfigured, store])
+
+  useEffect(() => {
+    activeSessionGeneration.current += 1
+    const generation = activeSessionGeneration.current
+    if (pendingCloudTimer.current !== null) {
+      window.clearTimeout(pendingCloudTimer.current)
+      pendingCloudTimer.current = null
+    }
+
     if (!cloudConfigured) {
-      setCloudLoading(false)
-      setCloudReady(false)
-      setCloudLoadError(null)
-      setCloudError(null)
-      return
+      resetCloudWorkspaceSessionState(null)
+      lastCloudSnapshot.current = ''
+      const timer = window.setTimeout(() => {
+        if (activeSessionGeneration.current !== generation) return
+        setCloudLoading(false)
+        setCloudReady(false)
+        setCloudLoadError(null)
+        setCloudError(null)
+        setCloudSyncing(false)
+      }, 0)
+      return () => window.clearTimeout(timer)
     }
     if (authLoading) {
-      setCloudLoading(true)
-      return
+      const timer = window.setTimeout(() => {
+        if (activeSessionGeneration.current === generation) setCloudLoading(true)
+      }, 0)
+      return () => window.clearTimeout(timer)
     }
     if (!user) {
-      setCloudLoading(false)
-      setCloudReady(false)
-      setCloudLoadError(null)
-      setCloudError(null)
-      setLocalMigrationAvailable(false)
-      setLocalMigrationCounts({ universes: 0, library: 0 })
-      setStore(emptyStore)
-      return
+      resetCloudWorkspaceSessionState(null)
+      lastCloudSnapshot.current = ''
+      inFlightLikes.current.clear()
+      const timer = window.setTimeout(() => {
+        if (activeSessionGeneration.current !== generation) return
+        setCloudLoading(false)
+        setCloudReady(false)
+        setCloudLoadError(null)
+        setCloudError(null)
+        setCloudSyncing(false)
+        setLocalMigrationAvailable(false)
+        setLocalMigrationCounts({ universes: 0, library: 0 })
+        setLikeCounts({})
+        setPendingLikes({})
+        setStore(emptyStore)
+      }, 0)
+      return () => window.clearTimeout(timer)
     }
 
     let active = true
-    setCloudLoading(true)
-    setCloudReady(false)
-    setCloudLoadError(null)
-    setCloudError(null)
+    resetCloudWorkspaceSessionState(user.id)
+    lastCloudSnapshot.current = ''
+    inFlightLikes.current.clear()
     void (async () => {
+      await Promise.resolve()
+      if (!active) return
+      setCloudLoading(true)
+      setCloudReady(false)
+      setCloudLoadError(null)
+      setCloudError(null)
+      setCloudSyncing(false)
+      setPendingLikes({})
       try {
         const [cloudStore, migrationComplete] = await Promise.all([
           loadCloudWorkspace(user),
           hasCompletedLocalMigration(user.id),
         ])
-        if (!active) return
-        lastCloudSnapshot.current = JSON.stringify(cloudStore)
+        if (!active || activeSessionGeneration.current !== generation) return
+        lastCloudSnapshot.current = workspaceSyncSnapshot(cloudStore)
         setStore(cloudStore)
+        const ownedCounts: Record<string, number> = {}
+        for (const universe of cloudStore.universes) {
+          if (universe.visibility === 'public' && typeof universe.likeCount === 'number') {
+            ownedCounts[universe.id] = normalizeLikeCount(universe.likeCount)
+          }
+        }
+        setLikeCounts((current) => ({ ...current, ...ownedCounts }))
         const hasLocalContent = hasLegacyWorkspaceContent(legacyStore.current)
         setLocalMigrationAvailable(hasLocalContent && !migrationComplete)
         setLocalMigrationCounts({
@@ -267,42 +417,99 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
         setMigrationError(null)
         setCloudReady(true)
       } catch (error) {
-        if (!active) return
+        if (!active || activeSessionGeneration.current !== generation) return
         console.error('Could not load the authenticated Learniverse workspace.', error)
         const message = error instanceof Error ? error.message : 'Could not load your cloud workspace.'
         setCloudLoadError(message)
         setCloudError(message)
       } finally {
-        if (active) setCloudLoading(false)
+        if (active && activeSessionGeneration.current === generation) setCloudLoading(false)
       }
     })()
     return () => { active = false }
-  }, [authLoading, cloudConfigured, user])
+  }, [authLoading, cloudConfigured, cloudLoadRetry, user])
+
+  const enqueueCloudSave = useCallback((targetUserId: string, targetStore: CosmicStore, snapshot: string) => {
+    const generation = activeSessionGeneration.current
+    const save = async () => {
+      if (activeSessionGeneration.current !== generation) return
+      setCloudSyncing(true)
+      try {
+        await persistCloudWorkspace(targetUserId, targetStore)
+        if (activeSessionGeneration.current !== generation) return
+        lastCloudSnapshot.current = snapshot
+        setCloudError(null)
+      } catch (error) {
+        if (activeSessionGeneration.current !== generation) return
+        console.error('Could not synchronize the Learniverse workspace to Supabase.', error)
+        setCloudError(error instanceof Error ? error.message : 'Could not save your cloud workspace.')
+        throw error
+      } finally {
+        if (activeSessionGeneration.current === generation) setCloudSyncing(false)
+      }
+    }
+    const nextPromise = cloudSaveQueue.current.then(save, save)
+    cloudSaveQueue.current = nextPromise.catch(() => undefined)
+    return nextPromise
+  }, [])
 
   useEffect(() => {
     if (!cloudConfigured || !user || !cloudReady) return
-    const snapshot = JSON.stringify(store)
+    const snapshot = workspaceSyncSnapshot(store)
     if (snapshot === lastCloudSnapshot.current) return
+    if (pendingCloudTimer.current !== null) window.clearTimeout(pendingCloudTimer.current)
     const timer = window.setTimeout(() => {
-      const save = async () => {
-        try {
-          await persistCloudWorkspace(user.id, store)
-          lastCloudSnapshot.current = snapshot
-          setCloudError(null)
-        } catch (error) {
-          console.error('Could not synchronize the Learniverse workspace to Supabase.', error)
-          setCloudError(error instanceof Error ? error.message : 'Could not save your cloud workspace.')
-        }
-      }
-      cloudSaveQueue.current = cloudSaveQueue.current.then(save, save)
+      pendingCloudTimer.current = null
+      void enqueueCloudSave(user.id, store, snapshot).catch(() => undefined)
     }, 650)
-    return () => window.clearTimeout(timer)
-  }, [cloudConfigured, cloudReady, cloudRetry, store, user])
+    pendingCloudTimer.current = timer
+    return () => {
+      window.clearTimeout(timer)
+      if (pendingCloudTimer.current === timer) pendingCloudTimer.current = null
+    }
+  }, [cloudConfigured, cloudReady, cloudRetry, enqueueCloudSave, store, user])
+
+  const flushCloudSync = useCallback(async () => {
+    if (!cloudConfigured || !user || !cloudReady) return
+    if (pendingCloudTimer.current !== null) {
+      window.clearTimeout(pendingCloudTimer.current)
+      pendingCloudTimer.current = null
+    }
+    await cloudSaveQueue.current
+    const currentStore = storeRef.current
+    const snapshot = workspaceSyncSnapshot(currentStore)
+    if (snapshot !== lastCloudSnapshot.current) {
+      await enqueueCloudSave(user.id, currentStore, snapshot)
+    }
+  }, [cloudConfigured, cloudReady, enqueueCloudSave, user])
 
   const retryCloudSync = useCallback(() => {
+    if (cloudLoadError) {
+      setCloudLoadRetry((current) => current + 1)
+      return
+    }
     lastCloudSnapshot.current = ''
     setCloudRetry((current) => current + 1)
+  }, [cloudLoadError])
+
+  const restoreStore = useCallback((nextStore: CosmicStore) => {
+    setStore(nextStore)
   }, [])
+
+  const uploadImage = useCallback(async (
+    recordId: string,
+    category: 'cover' | 'attachment' | 'object' | 'avatar',
+    dataUrl: string,
+  ): Promise<{ path?: string; url: string }> => {
+    if (!cloudConfigured) {
+      return { path: undefined, url: dataUrl }
+    }
+    if (!user) {
+      throw new Error('Sign in before uploading images to your account.')
+    }
+    const uploaded = await uploadMediaAsset(user.id, recordId, category, dataUrl)
+    return { path: uploaded.path, url: uploaded.signedUrl }
+  }, [cloudConfigured, user])
 
   const migrateLocalData = useCallback(async () => {
     if (!cloudConfigured || !user) throw new Error('Sign in to a configured Supabase project before migrating local data.')
@@ -311,7 +518,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     try {
       const result = await migrateLocalWorkspace(user, legacyStore.current)
       const cloudStore = await loadCloudWorkspace(user)
-      lastCloudSnapshot.current = JSON.stringify(cloudStore)
+      lastCloudSnapshot.current = workspaceSyncSnapshot(cloudStore)
       setStore(cloudStore)
       setLocalMigrationAvailable(false)
       setLocalMigrationCounts({ universes: 0, library: 0 })
@@ -339,12 +546,14 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     const id = createId('universe')
     const initialObjects = createStarterObjects()
     const objectIds = new Map(initialObjects.map((item) => [item.id, createId(item.type)]))
+    const createdAt = timestamp()
     const objects = initialObjects.map((item) => ({
       ...item,
       id: objectIds.get(item.id)!,
       parentId: item.parentId ? objectIds.get(item.parentId) ?? null : null,
+      createdAt,
+      updatedAt: createdAt,
     }))
-    const createdAt = timestamp()
     setStore((current) => ({
       ...current,
       universes: [{
@@ -374,7 +583,12 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
       ...current,
       universes: current.universes.map((universe) =>
         universe.id === universeId
-          ? { ...universe, ...patch, updatedAt: timestamp() }
+          ? {
+              ...universe,
+              ...patch,
+              ...(patch.visibility && patch.visibility !== 'public' ? { allowRemix: false } : {}),
+              updatedAt: timestamp(),
+            }
           : universe,
       ),
     }))
@@ -390,10 +604,16 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     }))
   }, [])
 
-  const duplicateUniverse = useCallback((universeId: string, remix = false) => {
+  const duplicateUniverse = useCallback((universeId: string, remix = false, sourceUniverse?: UniverseDocument) => {
+    const knownSource = sourceUniverse && sourceUniverse.id === universeId
+      ? sourceUniverse
+      : [...storeRef.current.universes, ...sampleUniverses].find((item) => item.id === universeId)
+    if (!knownSource) return null
     const id = createId(remix ? 'remix' : 'universe')
     setStore((current) => {
-      const source = [...current.universes, ...sampleUniverses].find((item) => item.id === universeId)
+      const source = sourceUniverse && sourceUniverse.id === universeId
+        ? sourceUniverse
+        : [...current.universes, ...sampleUniverses].find((item) => item.id === universeId)
       if (!source) return current
       const createdAt = timestamp()
       return {
@@ -403,14 +623,19 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
           id,
           ownerId: current.profile.id,
           ownerName: current.profile.name,
+          ownerUsername: current.profile.username,
           name: remix ? `${source.name} — Remix` : `${source.name} — Copy`,
+          coverImage: source.coverImage.startsWith('data:') ? source.coverImage : '',
+          coverImagePath: undefined,
           visibility: 'private',
           allowRemix: false,
           collectionIds: [],
-          objects: remapObjects(source.objects),
+          objects: remapObjects(source.objects, createdAt),
           createdAt,
           updatedAt: createdAt,
           featured: false,
+          likeCount: 0,
+          initiallyLiked: false,
           remixFrom: remix ? { id: source.id, name: source.name, creator: source.ownerName } : null,
         }, ...current.universes],
       }
@@ -436,6 +661,7 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
         const radius = type === 'planet' ? 3 + sameTypeCount * 1.35 : type === 'moon' ? 1 : 0
         const objectName = `${type[0].toUpperCase()}${type.slice(1)} ${sameTypeCount + 1}`
         const color = universeThemes.find((theme) => theme.id === universe.themeId)?.color ?? '#9eb6cc'
+        const createdAt = timestamp()
         const nextObject: CelestialObject = {
           id,
           parentId: parent?.id ?? null,
@@ -453,8 +679,10 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
           hasAtmosphere: type === 'planet',
           tags: [],
           links: [],
+          createdAt,
+          updatedAt: createdAt,
         }
-        return { ...universe, objects: [...universe.objects, nextObject], updatedAt: timestamp() }
+        return { ...universe, objects: [...universe.objects, nextObject], updatedAt: createdAt }
       }),
     }))
     return id
@@ -517,14 +745,103 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     }))
   }, [cloudConfigured, user])
 
-  const toggleLike = useCallback((universeId: string) => {
+  const registerLikeCounts = useCallback((universes: UniverseDocument[]) => {
+    if (!universes.length) return
+    setLikeCounts((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const universe of universes) {
+        if (inFlightLikes.current.has(universe.id)) continue
+        if (typeof universe.likeCount !== 'number') continue
+        const normalized = normalizeLikeCount(universe.likeCount)
+        if (next[universe.id] !== normalized) {
+          next[universe.id] = normalized
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+  }, [])
+
+  const getLikeCount = useCallback((universe: Pick<UniverseDocument, 'id' | 'likeCount'>) => (
+    resolveUniverseLikeCount({
+      universeId: universe.id,
+      universeLikeCount: universe.likeCount,
+      likeCounts,
+      currentLikes: store.likes,
+      cloudConfigured,
+    })
+  ), [cloudConfigured, likeCounts, store.likes])
+
+  const isLikePending = useCallback((universeId: string) => Boolean(pendingLikes[universeId]), [pendingLikes])
+
+  const toggleLike = useCallback((universeId: string, knownCount?: number) => {
     if (cloudConfigured && !user) return
+    if (inFlightLikes.current.has(universeId)) return
+
+    const currentCount = Object.prototype.hasOwnProperty.call(likeCountsRef.current, universeId)
+      ? likeCountsRef.current[universeId]
+      : normalizeLikeCount(knownCount)
+    const transition = computeOptimisticLikeTransition(storeRef.current.likes, universeId, currentCount)
+
+    if (!cloudConfigured) {
+      setStore((current) => {
+        const localTransition = computeOptimisticLikeTransition(current.likes, universeId, currentCount)
+        return { ...current, likes: localTransition.nextLikes }
+      })
+      return
+    }
+
+    const generation = activeSessionGeneration.current
+    const activeUserId = user!.id
+    inFlightLikes.current.add(universeId)
+    setPendingLikes((current) => ({ ...current, [universeId]: true }))
+    setCloudError(null)
+    // Optimistically update both the user's liked state and displayed total.
     setStore((current) => ({
       ...current,
-      likes: current.likes.includes(universeId)
-        ? current.likes.filter((id) => id !== universeId)
-        : [...current.likes, universeId],
+      likes: transition.nextLiked
+        ? [...new Set([...current.likes, universeId])]
+        : current.likes.filter((id) => id !== universeId),
     }))
+    setLikeCounts((current) => ({ ...current, [universeId]: transition.nextCount }))
+
+    void (async () => {
+      try {
+        await setUniverseLike(activeUserId, universeId, transition.nextLiked)
+        if (activeSessionGeneration.current !== generation) return
+        try {
+          const freshCounts = await fetchUniverseLikeCounts([universeId])
+          if (activeSessionGeneration.current !== generation) return
+          const authoritative = freshCounts.get(universeId) ?? 0
+          setLikeCounts((current) => ({ ...current, [universeId]: authoritative }))
+        } catch (refreshError) {
+          console.warn('Like saved, but could not refresh authoritative like count.', refreshError)
+        }
+      } catch (error) {
+        if (activeSessionGeneration.current !== generation) return
+        console.error('Could not update universe like in Supabase.', error)
+        // Roll back optimistic state to match the last confirmed database state.
+        setStore((current) => ({
+          ...current,
+          likes: transition.wasLiked
+            ? [...new Set([...current.likes, universeId])]
+            : current.likes.filter((id) => id !== universeId),
+        }))
+        setLikeCounts((current) => ({ ...current, [universeId]: transition.previousCount }))
+        setCloudError(error instanceof Error ? error.message : 'Could not update your like. Please try again.')
+      } finally {
+        inFlightLikes.current.delete(universeId)
+        if (activeSessionGeneration.current === generation) {
+          setPendingLikes((current) => {
+            if (!current[universeId]) return current
+            const next = { ...current }
+            delete next[universeId]
+            return next
+          })
+        }
+      }
+    })()
   }, [cloudConfigured, user])
 
   const toggleFollow = useCallback((creatorId: string) => {
@@ -593,7 +910,11 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     cloudLoading,
     cloudLoadError,
     cloudError,
+    cloudSyncing,
     retryCloudSync,
+    flushCloudSync,
+    restoreStore,
+    uploadImage,
     localMigrationAvailable,
     localMigrationCounts,
     migrationDismissed,
@@ -611,6 +932,9 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     recordUniverseVisit,
     toggleBookmark,
     toggleLike,
+    registerLikeCounts,
+    getLikeCount,
+    isLikePending,
     toggleFollow,
     updateProfile,
     updatePreferences,
@@ -626,7 +950,11 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     cloudLoading,
     cloudLoadError,
     cloudError,
+    cloudSyncing,
     retryCloudSync,
+    flushCloudSync,
+    restoreStore,
+    uploadImage,
     localMigrationAvailable,
     localMigrationCounts,
     migrationDismissed,
@@ -644,6 +972,9 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
     recordUniverseVisit,
     toggleBookmark,
     toggleLike,
+    registerLikeCounts,
+    getLikeCount,
+    isLikePending,
     toggleFollow,
     updateProfile,
     updatePreferences,

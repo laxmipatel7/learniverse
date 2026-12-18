@@ -24,18 +24,20 @@ export default function UniverseCard({
   onLike,
   detailsHref,
 }: UniverseCardProps) {
-  const { store } = useUniverseStore()
+  const { store, isLikePending } = useUniverseStore()
   const { configured, user } = useAuth()
   const interactionDisabled = configured && !user
+  const likeBusy = isLikePending(universe.id)
   const href = detailsHref ?? `/universe/${universe.id}`
   const creator = sampleCreators.find((item) => item.id === universe.ownerId)
     ?? (store.profile.id === universe.ownerId ? store.profile : undefined)
   const creatorUsername = universe.ownerUsername ?? creator?.username
-  const byline = <><span className="mini-avatar" style={{ backgroundColor: creator?.avatarColor ?? universeThemesColor(universe.themeId) }}>{creator?.avatarUrl ? <CosmicImage src={creator.avatarUrl} alt={`${universe.ownerName} profile`} /> : universe.ownerName.slice(0, 1)}</span><span>{universe.ownerName}</span></>
+  const creatorAvatar = creator?.avatarUrl || creator?.avatarImageData || ''
+  const byline = <><span className="mini-avatar" style={{ backgroundColor: creator?.avatarColor ?? universeThemesColor(universe.themeId) }}>{creatorAvatar ? <CosmicImage src={creatorAvatar} alt={`${universe.ownerName} profile`} storagePath={creator?.avatarPath} /> : universe.ownerName.slice(0, 1)}</span><span>{universe.ownerName}</span></>
   return (
     <article className="world-card" style={{ '--world-color': universeThemesColor(universe.themeId) } as React.CSSProperties}>
       <Link className="world-card-cover" to={href} aria-label={`Explore ${universe.name}`}>
-        <CosmicImage src={universe.coverImage} alt={`${universe.name} workspace`} className="world-card-image" />
+        <CosmicImage src={universe.coverImage} alt={`${universe.name} workspace`} className="world-card-image" storagePath={universe.coverImagePath} />
         {universe.featured && <span className="world-featured-label">Featured</span>}
         <span className="world-card-open"><ArrowUpRight size={17} /></span>
       </Link>
@@ -48,7 +50,7 @@ export default function UniverseCard({
           <span>{universe.objects.filter((object) => object.type !== 'star').length} items</span>
         </div>
         <div className="world-card-actions">
-          {onLike && <button className={`icon-action${liked ? ' is-active' : ''}`} type="button" onClick={onLike} aria-label={interactionDisabled ? 'Sign in to like this universe' : liked ? 'Unlike universe' : 'Like universe'} aria-pressed={liked} disabled={interactionDisabled}><Heart size={14} fill={liked ? 'currentColor' : 'none'} /> <span>{likeCount}</span></button>}
+          {onLike && <button className={`icon-action${liked ? ' is-active' : ''}`} type="button" onClick={onLike} aria-label={interactionDisabled ? 'Sign in to like this universe' : liked ? 'Unlike universe' : 'Like universe'} aria-pressed={liked} disabled={interactionDisabled || likeBusy}><Heart size={14} fill={liked ? 'currentColor' : 'none'} /> <span>{likeCount}</span></button>}
           {onBookmark && <button className={`icon-action${bookmarked ? ' is-active' : ''}`} type="button" onClick={onBookmark} aria-label={interactionDisabled ? 'Sign in to bookmark this universe' : bookmarked ? 'Remove bookmark' : 'Bookmark universe'} aria-pressed={bookmarked} disabled={interactionDisabled}><Bookmark size={14} fill={bookmarked ? 'currentColor' : 'none'} /> <span>{bookmarked ? 'Saved' : 'Save'}</span></button>}
           {interactionDisabled && <Link className="world-updated" to="/login">Sign in to save</Link>}
           <span className="world-updated">{formatDate(universe.updatedAt)}</span>

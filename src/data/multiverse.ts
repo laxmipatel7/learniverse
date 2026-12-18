@@ -29,6 +29,8 @@ export type CelestialObject = {
   imagePath?: string
   tags: string[]
   links: string[]
+  createdAt?: string
+  updatedAt?: string
 }
 
 export type UniverseDocument = {
@@ -50,6 +52,7 @@ export type UniverseDocument = {
   createdAt: string
   updatedAt: string
   likeCount?: number
+  initiallyLiked?: boolean
   featured?: boolean
   remixFrom?: { id: string; name: string; creator: string } | null
 }

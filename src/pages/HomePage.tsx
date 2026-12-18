@@ -1,25 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, ArrowUpRight, BookOpen, Compass, Lightbulb, Play, Plus, Sparkles, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { ArrowRight, ArrowUpRight, BookOpen, Compass, Layers3, Lightbulb, LockKeyhole, Play, Plus, Share2, Sparkles, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
 import UniverseCard from '../components/UniverseCard'
-import { sampleUniverses, type UniverseDocument } from '../data/multiverse'
+import { sampleUniverses, universeThemes, type UniverseDocument } from '../data/multiverse'
 import { getUniverseById, useUniverseStore } from '../state/UniverseContext'
 import { fetchPublicUniverses } from '../lib/supabase/workspace'
 
 export function HomePage() {
-  const { store, toggleBookmark, toggleLike, updatePreferences, cloudConfigured } = useUniverseStore()
+  const { store, toggleBookmark, toggleLike, registerLikeCounts, getLikeCount, updatePreferences, cloudConfigured } = useUniverseStore()
   const reducedMotion = useReducedMotion()
   const [publicWorlds, setPublicWorlds] = useState<UniverseDocument[]>([])
   const [publicWorldsLoading, setPublicWorldsLoading] = useState(cloudConfigured)
   const [publicWorldsError, setPublicWorldsError] = useState('')
+  const [previewThemeId, setPreviewThemeId] = useState<string>(universeThemes[1].id)
+  const previewTheme = universeThemes.find((theme) => theme.id === previewThemeId) ?? universeThemes[1]
   const featuredWorlds = cloudConfigured ? publicWorlds : sampleUniverses
 
   useEffect(() => {
     if (!cloudConfigured) return
     let active = true
     void fetchPublicUniverses()
-      .then((worlds) => { if (active) setPublicWorlds(worlds) })
+      .then((worlds) => {
+        if (!active) return
+        setPublicWorlds(worlds)
+        registerLikeCounts(worlds)
+      })
       .catch((error: unknown) => {
         if (!active) return
         console.error('Could not load public featured universes.', error)
@@ -27,13 +33,17 @@ export function HomePage() {
       })
       .finally(() => { if (active) setPublicWorldsLoading(false) })
     return () => { active = false }
-  }, [cloudConfigured])
+  }, [cloudConfigured, registerLikeCounts])
 
   const recentUniverses = useMemo(
     () => store.recentlyViewed.map((id) => cloudConfigured
       ? [...store.universes, ...publicWorlds].find((item) => item.id === id)
-      : getUniverseById(id, store.universes)).filter((universe) => universe?.visibility === 'public').slice(0, 3),
-    [cloudConfigured, publicWorlds, store.recentlyViewed, store.universes],
+      : getUniverseById(id, store.universes))
+      .filter((universe): universe is UniverseDocument => Boolean(
+        universe && (universe.visibility === 'public' || universe.ownerId === store.profile.id),
+      ))
+      .slice(0, 3),
+    [cloudConfigured, publicWorlds, store.profile.id, store.recentlyViewed, store.universes],
   )
 
   return (
@@ -51,19 +61,69 @@ export function HomePage() {
             <Link to="/my-universes">Go to my workspaces <ArrowRight size={14} /></Link>
             <span>{cloudConfigured ? 'Your account, synced across devices' : 'Your work is saved on this device'}</span>
           </div>
+          <div className="hero-feature-pills" aria-label="Highlights">
+            <span><Layers3 size={13} /> Interactive 3D maps</span>
+            <span><LockKeyhole size={13} /> Private by default</span>
+            <span><Share2 size={13} /> Direct share links</span>
+          </div>
         </div>
-        <div className="home-hero-visual" aria-label="A preview of a Learniverse creative workspace">
+        <div
+          className="home-hero-visual"
+          aria-label="An interactive preview of a Learniverse creative workspace"
+          style={{
+            '--preview-accent': previewTheme.color,
+            '--preview-bg': previewTheme.background,
+            '--preview-soft': previewTheme.atmosphere,
+          } as CSSProperties}
+        >
+          <div className="hero-visual-aura" aria-hidden="true" />
           <div className="workspace-preview-window">
-            <div className="preview-window-bar"><span /><span /><span /><small>My workspace</small></div>
+            <div className="preview-window-bar">
+              <span /><span /><span />
+              <small>My workspace · {previewTheme.name}</small>
+              <div className="preview-palette-switcher" role="group" aria-label="Preview color palette">
+                {universeThemes.map((theme) => (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    aria-label={`Preview ${theme.name} palette`}
+                    aria-pressed={previewThemeId === theme.id}
+                    className={previewThemeId === theme.id ? 'is-active' : ''}
+                    style={{ backgroundColor: theme.color }}
+                    onClick={() => setPreviewThemeId(theme.id)}
+                  />
+                ))}
+              </div>
+            </div>
             <div className="preview-window-content">
+              <div className="preview-orbit-stage" aria-hidden="true">
+                <svg className="preview-orbit-svg" viewBox="0 0 420 200" fill="none">
+                  <ellipse cx="210" cy="100" rx="164" ry="70" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.2" strokeDasharray="4 6" />
+                  <ellipse cx="210" cy="100" rx="108" ry="46" stroke="currentColor" strokeOpacity="0.32" strokeWidth="1.2" />
+                  <circle cx="210" cy="100" r="24" fill="var(--preview-accent)" fillOpacity="0.92" />
+                  <circle cx="210" cy="100" r="34" stroke="var(--preview-accent)" strokeOpacity="0.35" strokeWidth="1.5" />
+                  <circle cx="210" cy="100" r="8" fill="#fffaf2" fillOpacity="0.85" />
+                  <line x1="210" y1="100" x2="108" y2="76" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.2" />
+                  <line x1="210" y1="100" x2="314" y2="82" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.2" />
+                  <line x1="210" y1="100" x2="262" y2="152" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.2" />
+                  <circle className="orbit-node node-a" cx="108" cy="76" r="10" fill="#7c9eb8" />
+                  <circle className="orbit-node node-b" cx="314" cy="82" r="12" fill="#d99a7c" />
+                  <circle className="orbit-node node-c" cx="262" cy="152" r="8" fill="#7ca889" />
+                  <circle cx="64" cy="128" r="4" fill="currentColor" fillOpacity="0.25" />
+                  <circle cx="358" cy="132" r="3.5" fill="currentColor" fillOpacity="0.22" />
+                  <circle cx="156" cy="40" r="3" fill="currentColor" fillOpacity="0.2" />
+                </svg>
+              </div>
               <div className="preview-note preview-note-lilac"><span><Lightbulb size={15} /></span><strong>Ideas to explore</strong><small>Curiosity, collected</small></div>
               <div className="preview-note preview-note-peach"><span><BookOpen size={15} /></span><strong>Things I’m learning</strong><small>One step at a time</small></div>
               <div className="preview-note preview-note-mint"><span><Sparkles size={15} /></span><strong>Creative projects</strong><small>A place to begin</small></div>
               <div className="preview-sticker" aria-hidden="true"><span>MAKE</span><strong>it yours</strong><i>✳</i></div>
-              <div className="preview-caption"><span className="preview-caption-dot" /> A workspace that grows with you</div>
+              <div className="preview-caption"><span className="preview-caption-dot" /> A workspace that grows with you <em>· Try the palette dots</em></div>
             </div>
           </div>
-          <div className="hero-visual-label"><span>YOUR IDEAS, ALL IN ONE PLACE</span><span>01 — 03</span></div>
+          <div className="hero-floating-chip chip-top" aria-hidden="true"><Sparkles size={13} /> <span>3 connected notes</span></div>
+          <div className="hero-floating-chip chip-bottom" aria-hidden="true"><span className="live-dot" /> <span>Saved automatically</span></div>
+          <div className="hero-visual-label"><span>YOUR IDEAS, ALL IN ONE PLACE</span><span>{previewTheme.name.toUpperCase()} PALETTE</span></div>
         </div>
       </section>
 
@@ -108,9 +168,9 @@ export function HomePage() {
                 universe={universe}
                 bookmarked={store.bookmarks.includes(universe.id)}
                 liked={store.likes.includes(universe.id)}
-                likeCount={universe.likeCount ?? 0}
+                likeCount={getLikeCount(universe)}
                 onBookmark={() => toggleBookmark(universe.id)}
-                onLike={() => toggleLike(universe.id)}
+                onLike={() => toggleLike(universe.id, universe.likeCount)}
               />
             </motion.div>
           ))}

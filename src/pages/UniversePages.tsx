@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -48,13 +48,22 @@ import {
   type Visibility,
 } from '../data/multiverse'
 import {
+  fetchPublicCreatorByUsername,
   fetchPublicCreators,
+  fetchPublicUniverseById,
   fetchPublicUniverses,
   fetchUnlistedUniverse,
   getOrCreateUniverseShareToken,
   regenerateUniverseShareToken,
 } from '../lib/supabase/workspace'
-import { serializeWorkspaceBackup } from '../lib/workspaceBackup.mjs'
+import { restoreWorkspaceBackup, serializeWorkspaceBackup } from '../lib/workspaceBackup.mjs'
+import {
+  ALLOWED_IMAGE_ACCEPT,
+  normalizeUsername,
+  safeExternalUrl,
+  validateImageFile,
+} from '../lib/validation.mjs'
+import { mergePublicUniverses } from '../lib/likes.mjs'
 import {
   canViewUniverse,
   useUniverseStore,
@@ -85,13 +94,11 @@ function PageHeading({
 }
 
 function PublicUniverseList(ownUniverses: UniverseDocument[], remoteUniverses: UniverseDocument[], includeLocalSamples: boolean) {
-  const worlds = new Map<string, UniverseDocument>()
-  for (const universe of [...remoteUniverses, ...ownUniverses.filter((item) => item.visibility === 'public')]) worlds.set(universe.id, universe)
-  if (includeLocalSamples) for (const universe of sampleUniverses) worlds.set(universe.id, universe)
-  return [...worlds.values()]
+  return mergePublicUniverses(ownUniverses, remoteUniverses, includeLocalSamples ? sampleUniverses : [])
 }
 
 function useRemotePublicUniverses(enabled: boolean) {
+  const { registerLikeCounts } = useUniverseStore()
   const [universes, setUniverses] = useState<UniverseDocument[]>([])
   const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState('')
@@ -99,7 +106,11 @@ function useRemotePublicUniverses(enabled: boolean) {
     if (!enabled) return
     let active = true
     void fetchPublicUniverses()
-      .then((items) => { if (active) setUniverses(items) })
+      .then((items) => {
+        if (!active) return
+        setUniverses(items)
+        registerLikeCounts(items)
+      })
       .catch((cause: unknown) => {
         if (!active) return
         console.error('Could not load public Learniverse universes.', cause)
@@ -107,8 +118,40 @@ function useRemotePublicUniverses(enabled: boolean) {
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [enabled])
+  }, [enabled, registerLikeCounts])
   return { universes, loading, error }
+}
+
+function useRemotePublicUniverse(universeId: string, enabled: boolean) {
+  const { registerLikeCounts } = useUniverseStore()
+  const [universe, setUniverse] = useState<UniverseDocument | null>(null)
+  const [loadedId, setLoadedId] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!enabled || !universeId) return
+    let active = true
+    void fetchPublicUniverseById(universeId)
+      .then((item) => {
+        if (!active) return
+        setUniverse(item)
+        if (item) registerLikeCounts([item])
+        setError('')
+        setLoadedId(universeId)
+      })
+      .catch((cause: unknown) => {
+        if (!active) return
+        console.error('Could not load the public Learniverse universe.', cause)
+        setUniverse(null)
+        setError(cause instanceof Error ? cause.message : 'This workspace could not be loaded.')
+        setLoadedId(universeId)
+      })
+    return () => { active = false }
+  }, [enabled, registerLikeCounts, universeId])
+  return {
+    universe: loadedId === universeId ? universe : null,
+    loading: enabled && Boolean(universeId) && loadedId !== universeId,
+    error: loadedId === universeId ? error : '',
+  }
 }
 
 function ObjectCount({ universe }: { universe: UniverseDocument }) {
@@ -137,7 +180,7 @@ function EmptyState({
 }
 
 export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
-  const { store, toggleBookmark, toggleLike, toggleFollow, cloudConfigured } = useUniverseStore()
+  const { store, toggleBookmark, toggleLike, registerLikeCounts, getLikeCount, toggleFollow, cloudConfigured } = useUniverseStore()
   const { user } = useAuth()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('All workspaces')
@@ -154,7 +197,7 @@ export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
   const categories = ['All workspaces', 'Art & Creativity', 'Technology', 'Science', 'Stories & Fiction', 'Personal Collections', 'Gaming Worlds', 'Business & Ideas', 'Nature & Space', 'Custom Worlds']
   const creatorsById = new Map<string, CreatorProfile>()
   for (const creator of cloudConfigured ? remoteCreators : sampleCreators) creatorsById.set(creator.id, creator)
-  if (store.profile.publicProfile) creatorsById.set(store.profile.id, store.profile)
+  if ((!cloudConfigured || Boolean(user)) && store.profile.publicProfile) creatorsById.set(store.profile.id, store.profile)
   const creators = [...creatorsById.values()]
   useEffect(() => {
     if (!cloudConfigured) return
@@ -163,6 +206,7 @@ export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
       .then(([universes, profiles]) => {
         if (!active) return
         setRemoteUniverses(universes)
+        registerLikeCounts(universes)
         setRemoteCreators(profiles)
       })
       .catch((error: unknown) => {
@@ -174,7 +218,7 @@ export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
         if (active) setCommunityLoading(false)
       })
     return () => { active = false }
-  }, [cloudConfigured])
+  }, [cloudConfigured, registerLikeCounts])
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
     const result = publicUniverses.filter((universe) => {
@@ -182,11 +226,11 @@ export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
       const byText = !term || `${universe.name} ${universe.description} ${universe.ownerName} ${universe.category}`.toLowerCase().includes(term)
       return byCategory && byText
     })
-    if (sort === 'popular') return result.sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
+    if (sort === 'popular') return result.sort((a, b) => getLikeCount(b) - getLikeCount(a))
     if (sort === 'newest') return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     if (sort === 'updated') return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     return result.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)))
-  }, [category, publicUniverses, query, sort])
+  }, [category, getLikeCount, publicUniverses, query, sort])
 
   if (view === 'community') {
     return (
@@ -233,8 +277,8 @@ export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
         <section className="community-worlds-section">
           <div className="section-heading compact-heading"><div><div className="eyebrow"><span className="eyebrow-index">02</span> POPULAR WORKSPACES</div><h2>Popular this week.</h2></div><Link className="text-arrow" to="/explore">Explore everything <ArrowRight size={14} /></Link></div>
           <div className="world-grid">
-            {[...publicUniverses].sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0)).slice(0, 3).map((universe) => (
-              <UniverseCard key={universe.id} universe={universe} bookmarked={store.bookmarks.includes(universe.id)} liked={store.likes.includes(universe.id)} likeCount={(universe.likeCount ?? 0) + Number(store.likes.includes(universe.id))} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id)} />
+            {[...publicUniverses].sort((a, b) => getLikeCount(b) - getLikeCount(a)).slice(0, 3).map((universe) => (
+              <UniverseCard key={universe.id} universe={universe} bookmarked={store.bookmarks.includes(universe.id)} liked={store.likes.includes(universe.id)} likeCount={getLikeCount(universe)} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id, universe.likeCount)} />
             ))}
           </div>
         </section>
@@ -267,7 +311,7 @@ export function CommunityPage({ view }: { view: 'explore' | 'community' }) {
       {filtered.length ? (
         <motion.div className="world-grid" initial={reducedMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : 0.3 }}>
           {filtered.map((universe) => (
-            <UniverseCard key={universe.id} universe={universe} bookmarked={store.bookmarks.includes(universe.id)} liked={store.likes.includes(universe.id)} likeCount={(universe.likeCount ?? 0) + Number(store.likes.includes(universe.id))} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id)} />
+            <UniverseCard key={universe.id} universe={universe} bookmarked={store.bookmarks.includes(universe.id)} liked={store.likes.includes(universe.id)} likeCount={getLikeCount(universe)} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id, universe.likeCount)} />
           ))}
         </motion.div>
       ) : (
@@ -333,7 +377,7 @@ export function MyUniversesPage() {
           {universes.map((universe) => (
             <article className="owned-universe-row" key={universe.id}>
               <Link to={`/universe/${universe.id}`} className="owned-universe-art" style={{ '--world-color': universeThemes.find((theme) => theme.id === universe.themeId)?.color ?? '#9eb6cc' } as CSSProperties}>
-                <span className="owned-orb" /><span className="owned-orbit" /><small>{universe.category}</small>
+                {universe.coverImage ? <CosmicImage src={universe.coverImage} alt={`${universe.name} cover`} className="owned-universe-cover" storagePath={universe.coverImagePath} /> : <><span className="owned-orb" /><span className="owned-orbit" /></>}<small>{universe.category}</small>
               </Link>
               <div className="owned-universe-details">
                 {renameId === universe.id ? (
@@ -367,18 +411,20 @@ export function CreateUniversePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const guided = searchParams.get('guided') === '1'
-  const { createUniverse, updateUniverse, cloudConfigured } = useUniverseStore()
+  const { createUniverse, updateUniverse, deleteUniverse, uploadImage, flushCloudSync, cloudConfigured } = useUniverseStore()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [category, setCategory] = useState('Personal Collections')
   const [themeId, setThemeId] = useState<string>(universeThemes[0].id)
   const [coverImage, setCoverImage] = useState('')
   const [fileError, setFileError] = useState('')
+  const [creating, setCreating] = useState(false)
 
   const chooseCover = (file?: File) => {
     if (!file) return
-    if (!file.type.startsWith('image/') || file.size > 1_500_000) {
-      setFileError('Choose an image under 1.5 MB.')
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setFileError(validationError)
       return
     }
     const reader = new FileReader()
@@ -394,11 +440,26 @@ export function CreateUniversePage() {
     reader.readAsDataURL(file)
   }
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setFileError('')
+    setCreating(true)
     const id = createUniverse(name.trim(), description.trim(), category, themeId)
-    if (coverImage) updateUniverse(id, { coverImage })
-    navigate(`/universe/${id}/edit${guided ? '?guided=1&step=0' : ''}`)
+    try {
+      if (coverImage) {
+        const uploaded = await uploadImage(id, 'cover', coverImage)
+        updateUniverse(id, { coverImage: uploaded.url, coverImagePath: uploaded.path })
+      }
+      if (cloudConfigured) {
+        await flushCloudSync()
+      }
+      navigate(`/universe/${id}/edit${guided ? '?guided=1&step=0' : ''}`)
+    } catch (error) {
+      deleteUniverse(id)
+      setFileError(error instanceof Error ? error.message : 'Cover image upload failed. Please try again.')
+    } finally {
+      setCreating(false)
+    }
   }
 
   return (
@@ -424,10 +485,11 @@ export function CreateUniversePage() {
           <label>Choose a category<select value={category} onChange={(event) => setCategory(event.target.value)}>{['Art & Creativity', 'Technology', 'Science', 'Stories & Fiction', 'Personal Collections', 'Gaming Worlds', 'Business & Ideas', 'Nature & Space', 'Custom Worlds'].map((item) => <option key={item}>{item}</option>)}</select><ChevronDown size={13} /></label>
           <div className="form-section-kicker">02 / LOOK & FEEL</div>
           <fieldset className="theme-picker"><legend>Choose a color palette</legend><div className="theme-options">{universeThemes.map((theme) => <button type="button" key={theme.id} className={`theme-option${theme.id === themeId ? ' is-selected' : ''}`} style={{ '--theme-color': theme.color, '--theme-bg': theme.background } as CSSProperties} aria-pressed={theme.id === themeId} onClick={() => setThemeId(theme.id)}><span><i /></span><strong>{theme.name}</strong></button>)}</div></fieldset>
-          <label className="file-picker">Cover image <span>Optional · {cloudConfigured ? 'Private cloud storage' : 'Stored only on this device'}</span><input type="file" accept="image/*" onChange={(event) => chooseCover(event.target.files?.[0])} /></label>
+          <label className="file-picker">Cover image <span>Optional · JPG, PNG, WebP, GIF, or AVIF · max 1.5 MB · {cloudConfigured ? 'Private cloud storage' : 'Stored only on this device'}</span><input type="file" disabled={creating} accept={ALLOWED_IMAGE_ACCEPT} onChange={(event) => { chooseCover(event.target.files?.[0]); event.target.value = '' }} /></label>
+          {coverImage && <button type="button" className="subtle-action" onClick={() => { setCoverImage(''); setFileError('') }}><Trash2 size={13} /> Remove selected cover image</button>}
           {fileError && <p className="inline-error" role="alert">{fileError}</p>}
           <div className="local-storage-note"><Shield size={15} /><span>{cloudConfigured ? 'Private by default. Your workspace will sync to your account.' : 'Private by default. Your workspace is saved in this browser.'}</span></div>
-          <button className="button button-primary button-wide" type="submit">Create workspace <ArrowRight size={15} /></button>
+          <button className="button button-primary button-wide" type="submit" disabled={creating}>{creating ? (coverImage ? 'Uploading cover image…' : 'Creating workspace…') : 'Create workspace'} <ArrowRight size={15} /></button>
         </form>
       </div>
     </div>
@@ -437,13 +499,14 @@ export function CreateUniversePage() {
 export function UniverseDetailPage() {
   const { universeId = '' } = useParams()
   const navigate = useNavigate()
-  const { store, recordUniverseVisit, toggleBookmark, toggleLike, duplicateUniverse, cloudConfigured } = useUniverseStore()
+  const { store, recordUniverseVisit, toggleBookmark, toggleLike, getLikeCount, isLikePending, duplicateUniverse, flushCloudSync, cloudConfigured } = useUniverseStore()
   const { user } = useAuth()
   const [selectedId, setSelectedId] = useState('')
   const [shareMessage, setShareMessage] = useState('')
-  const remoteWorlds = useRemotePublicUniverses(cloudConfigured)
-  const universe = store.universes.find((item) => item.id === universeId)
-    ?? remoteWorlds.universes.find((item) => item.id === universeId)
+  const ownedUniverse = store.universes.find((item) => item.id === universeId)
+  const remoteWorld = useRemotePublicUniverse(universeId, cloudConfigured && !ownedUniverse)
+  const universe = ownedUniverse
+    ?? remoteWorld.universe
     ?? (!cloudConfigured ? sampleUniverses.find((item) => item.id === universeId) : undefined)
   const reducedMotion = useReducedMotion()
   const owner = Boolean(universe && universe.ownerId === store.profile.id)
@@ -461,6 +524,9 @@ export function UniverseDetailPage() {
     if (!universe) return
     if (regenerate && !window.confirm('Regenerate this link? The current link will stop working.')) return
     try {
+      if (universe.visibility === 'unlisted' && cloudConfigured) {
+        await flushCloudSync()
+      }
       const sharePath = universe.visibility === 'unlisted' && cloudConfigured
         ? `/share/${encodeURIComponent(regenerate
           ? await regenerateUniverseShareToken(universe.id)
@@ -489,34 +555,37 @@ export function UniverseDetailPage() {
     }
   }
 
-  if (!universe && remoteWorlds.loading) return <div className="page-container auth-loading-state" role="status">Loading this workspace…</div>
-  if (!universe && remoteWorlds.error) return <div className="page-container auth-loading-state" role="alert">{remoteWorlds.error}</div>
+  if (!universe && remoteWorld.loading) return <div className="page-container auth-loading-state" role="status">Loading this workspace…</div>
+  if (!universe && remoteWorld.error) return <div className="page-container auth-loading-state" role="alert">{remoteWorld.error}</div>
   if (!universe) return <NotFoundPage />
   if (!canView) return <PrivateWorldPage />
   const ownerName = universe.ownerName
   const creatorUsername = universe.ownerUsername
     ?? sampleCreators.find((creator) => creator.id === universe.ownerId)?.username
     ?? (owner ? store.profile.username : undefined)
-  const likeCount = (universe.likeCount ?? 0) + Number(store.likes.includes(universe.id))
+  const likeCount = getLikeCount(universe)
 
+  const ownerProfile = owner ? store.profile : sampleCreators.find((creator) => creator.id === universe.ownerId)
+  const ownerAvatar = ownerProfile?.avatarUrl || ownerProfile?.avatarImageData || ''
   return (
     <div className="universe-explorer-page">
       <section className="universe-explorer-top">
         <div className="universe-explorer-intro">
           <Link to="/explore" className="back-link"><ArrowLeft size={14} /> Explore</Link>
+          {universe.coverImage && <div className="universe-detail-cover-media"><CosmicImage src={universe.coverImage} alt={`${universe.name} cover`} storagePath={universe.coverImagePath} /></div>}
           <div className="eyebrow"><span /> {universe.category} · {universe.visibility.toUpperCase()}</div>
           <h1>{universe.name}</h1>
           <p>{universe.description || 'A new workspace, ready for your ideas.'}</p>
           {universe.remixFrom && <p className="remix-credit"><Sparkles size={13} /> Remixed from <strong>{universe.remixFrom.name}</strong> by {universe.remixFrom.creator}</p>}
-          <div className="universe-byline">{creatorUsername ? <Link to={`/creator/${creatorUsername}`}><span className="mini-avatar" style={{ backgroundColor: universeThemes.find((theme) => theme.id === universe.themeId)?.color }}>{ownerName.slice(0, 1)}</span>{ownerName}</Link> : <span><span className="mini-avatar" style={{ backgroundColor: universeThemes.find((theme) => theme.id === universe.themeId)?.color }}>{ownerName.slice(0, 1)}</span>{ownerName}</span>}<span><ObjectCount universe={universe} /></span></div>
+          <div className="universe-byline">{creatorUsername ? <Link to={`/creator/${creatorUsername}`}><span className="mini-avatar" style={{ backgroundColor: ownerProfile?.avatarColor ?? universeThemes.find((theme) => theme.id === universe.themeId)?.color }}>{ownerAvatar ? <CosmicImage src={ownerAvatar} alt={`${ownerName} profile`} storagePath={ownerProfile?.avatarPath} /> : ownerName.slice(0, 1)}</span>{ownerName}</Link> : <span><span className="mini-avatar" style={{ backgroundColor: ownerProfile?.avatarColor ?? universeThemes.find((theme) => theme.id === universe.themeId)?.color }}>{ownerAvatar ? <CosmicImage src={ownerAvatar} alt={`${ownerName} profile`} storagePath={ownerProfile?.avatarPath} /> : ownerName.slice(0, 1)}</span>{ownerName}</span>}<span><ObjectCount universe={universe} /></span></div>
           <div className="universe-actions">
             {owner && <Link className="button button-glass" to={`/universe/${universe.id}/edit`}><Settings2 size={14} /> Edit workspace</Link>}
-            <button type="button" className={`icon-action${store.likes.includes(universe.id) ? ' is-active' : ''}`} aria-pressed={store.likes.includes(universe.id)} disabled={cloudConfigured && !user} onClick={() => toggleLike(universe.id)}><Heart size={15} fill={store.likes.includes(universe.id) ? 'currentColor' : 'none'} /> {likeCount}</button>
+            <button type="button" className={`icon-action${store.likes.includes(universe.id) ? ' is-active' : ''}`} aria-pressed={store.likes.includes(universe.id)} disabled={(cloudConfigured && (!user || !publicWorld)) || isLikePending(universe.id)} onClick={() => toggleLike(universe.id, universe.likeCount)}><Heart size={15} fill={store.likes.includes(universe.id) ? 'currentColor' : 'none'} /> {likeCount}</button>
             <button type="button" className={`icon-action${store.bookmarks.includes(universe.id) ? ' is-active' : ''}`} aria-pressed={store.bookmarks.includes(universe.id)} disabled={cloudConfigured && !user} onClick={() => toggleBookmark(universe.id)}><Bookmark size={15} fill={store.bookmarks.includes(universe.id) ? 'currentColor' : 'none'} /> {store.bookmarks.includes(universe.id) ? 'Saved' : 'Save'}</button>
             {cloudConfigured && !user && <Link className="text-arrow" to="/login">Sign in to save or like this workspace <ArrowUpRight size={13} /></Link>}
             {universe.visibility !== 'private' && <button type="button" className="icon-action" onClick={() => void share()}><Share2 size={15} /> Share</button>}
             {owner && cloudConfigured && user && universe.visibility === 'unlisted' && <button type="button" className="icon-action" onClick={() => void share(true)}><RefreshCw size={15} /> Regenerate link</button>}
-            {publicWorld && universe.allowRemix && !owner && <button type="button" className="icon-action remix-action" onClick={() => { const id = duplicateUniverse(universe.id, true); navigate(`/universe/${id}/edit`) }}><WandSparkles size={15} /> Remix</button>}
+            {publicWorld && universe.allowRemix && !owner && (!cloudConfigured || user) && <button type="button" className="icon-action remix-action" onClick={() => { const id = duplicateUniverse(universe.id, true, universe); if (id) navigate(`/universe/${id}/edit`) }}><WandSparkles size={15} /> Remix</button>}
           </div>
           {shareMessage && <p className="share-feedback" role="status">{shareMessage}</p>}
           {universe.visibility === 'unlisted' && <p className="privacy-explainer"><EyeOff size={13} /> Unlisted: only people with the direct link can open it. It will not appear in Explore.</p>}
@@ -546,6 +615,7 @@ export function UniverseDetailPage() {
             <>
               <div className="subsection-title"><span>ITEM DETAILS</span><span>{getObjectTypeLabel(selected.type).toUpperCase()}</span></div>
               <div className="object-detail-heading"><span className={`object-type-glyph glyph-${selected.type}`} style={{ '--object-color': selected.color } as CSSProperties} /><div><h2>{selected.name}</h2><span>{selected.description || 'An item in this workspace.'}</span></div></div>
+              {selected.imageData && <div className="object-media-preview"><CosmicImage src={selected.imageData} alt={`${selected.name} image`} storagePath={selected.imagePath} /></div>}
               <p>{selected.notes || 'No notes attached yet.'}</p>
               <div className="object-tag-row">{selected.tags.length ? selected.tags.map((tag) => <span key={tag}>#{tag}</span>) : <span className="muted-copy">No tags</span>}</div>
               <div className="object-detail-footer">
@@ -600,6 +670,7 @@ function SharedUniversePage() {
   if (error) return <div className="page-container auth-loading-state" role="alert">{error}</div>
   if (!universe) return <NotFoundPage />
   const selected = universe.objects.find((object) => object.id === selectedId) ?? universe.objects.find((object) => object.type === 'star') ?? universe.objects[0]
+  const selectedChildren = universe.objects.filter((item) => item.parentId === selected?.id)
 
   return (
     <div className="page-container shared-universe-page">
@@ -607,6 +678,7 @@ function SharedUniversePage() {
       <div className="eyebrow"><span /> SHARED BY DIRECT LINK</div>
       <h1>{universe.name}</h1>
       <p className="shared-universe-byline">Created by {universe.ownerName} · {universe.category}</p>
+      {universe.coverImage && <div className="universe-detail-cover-media shared-cover-media"><CosmicImage src={universe.coverImage} alt={`${universe.name} cover`} /></div>}
       <p>{universe.description}</p>
       <div className="universe-scene-stage">
         <UniverseCanvas universe={universe} selectedObjectId={selected?.id} onSelect={setSelectedId} reducedMotion={Boolean(reducedMotion || store.preferences.reducedMotion)} className="detail-universe-canvas" />
@@ -614,10 +686,21 @@ function SharedUniversePage() {
       <section className="object-inspector-section">
         <div className="object-hierarchy">
           <div className="subsection-title"><span>ITEMS</span><span>{universe.objects.length}</span></div>
-          <div className="hierarchy-tree">{universe.objects.map((object) => <button key={object.id} type="button" className={`hierarchy-item hierarchy-${object.type}${selected?.id === object.id ? ' is-selected' : ''}`} onClick={() => setSelectedId(object.id)}><span className={`object-type-glyph glyph-${object.type}`} /><span className="hierarchy-object-name">{object.name}</span><span className="object-type-name">{getObjectTypeLabel(object.type)}</span></button>)}</div>
+          <div className="hierarchy-tree">{universe.objects.map((object) => <button key={object.id} type="button" className={`hierarchy-item hierarchy-${object.type}${selected?.id === object.id ? ' is-selected' : ''}`} style={{ '--depth': objectDepth(universe.objects, object) } as CSSProperties} onClick={() => setSelectedId(object.id)}><span className={`object-type-glyph glyph-${object.type}`} /><span className="hierarchy-object-name">{object.name}</span><span className="object-type-name">{getObjectTypeLabel(object.type)}</span></button>)}</div>
         </div>
         <div className="object-detail-panel">
-          {selected ? <><div className="subsection-title"><span>ITEM DETAILS</span><span>{getObjectTypeLabel(selected.type).toUpperCase()}</span></div><div className="object-detail-heading"><span className={`object-type-glyph glyph-${selected.type}`} style={{ '--object-color': selected.color } as CSSProperties} /><div><h2>{selected.name}</h2><span>{selected.description || 'An item in this workspace.'}</span></div></div><p>{selected.notes || 'No notes attached.'}</p><div className="object-tag-row">{selected.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div></> : <p>This workspace has no items yet.</p>}
+          {selected ? <>
+            <div className="subsection-title"><span>ITEM DETAILS</span><span>{getObjectTypeLabel(selected.type).toUpperCase()}</span></div>
+            <div className="object-detail-heading"><span className={`object-type-glyph glyph-${selected.type}`} style={{ '--object-color': selected.color } as CSSProperties} /><div><h2>{selected.name}</h2><span>{selected.description || 'An item in this workspace.'}</span></div></div>
+            {selected.imageData && <div className="object-media-preview"><CosmicImage src={selected.imageData} alt={`${selected.name} image`} /></div>}
+            <p>{selected.notes || 'No notes attached.'}</p>
+            <div className="object-tag-row">{selected.tags.map((tag, index) => <span key={`${selected.id}-tag-${index}-${tag}`}>#{tag}</span>)}</div>
+            {selected.links.length > 0 && <div className="object-links">{selected.links.map((link, index) => {
+              const href = safeExternalUrl(link)
+              return href ? <a key={`${selected.id}-link-${index}-${link}`} href={href} target="_blank" rel="noreferrer"><ExternalLink size={13} />{link}<ArrowUpRight size={12} /></a> : null
+            })}</div>}
+            {selectedChildren.length > 0 && <div className="object-children"><span>RELATED ITEMS</span>{selectedChildren.map((child) => <button key={child.id} type="button" onClick={() => setSelectedId(child.id)}><span className={`object-type-glyph glyph-${child.type}`} />{child.name}<ArrowUpRight size={12} /></button>)}</div>}
+          </> : <p>This workspace has no items yet.</p>}
         </div>
       </section>
     </div>
@@ -671,11 +754,15 @@ export function PlanetDetailPage() {
         <div className="object-page-copy">
           <div className="eyebrow"><span /> {universe.name.toUpperCase()} · {getObjectTypeLabel(object.type).toUpperCase()}</div>
           <h1>{object.name}</h1>
+          {object.imageData && <div className="object-media-preview"><CosmicImage src={object.imageData} alt={`${object.name} image`} storagePath={object.imagePath} /></div>}
           <p>{object.description || 'An item in this workspace, ready for more details.'}</p>
           {object.notes && <div className="object-note-card"><span>NOTES</span><p>{object.notes}</p></div>}
-          <div className="object-tag-row">{object.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>
-          {object.links.length > 0 && <div className="object-links">{object.links.map((link) => <a key={link} href={safeUrl(link)} target="_blank" rel="noreferrer"><ExternalLink size={13} />{link}<ArrowUpRight size={12} /></a>)}</div>}
-          <div className="object-detail-actions">{owner && <Link className="button button-primary" to={`/universe/${universe.id}/edit?objectId=${encodeURIComponent(object.id)}`}><Settings2 size={14} /> Edit item</Link>}<Link className="button button-glass" to={`/library?objectId=${encodeURIComponent(object.id)}`}><Plus size={14} /> Add a library item</Link></div>
+          <div className="object-tag-row">{object.tags.map((tag, index) => <span key={`${object.id}-tag-${index}-${tag}`}>#{tag}</span>)}</div>
+          {object.links.length > 0 && <div className="object-links">{object.links.map((link, index) => {
+            const href = safeExternalUrl(link)
+            return href ? <a key={`${object.id}-link-${index}-${link}`} href={href} target="_blank" rel="noreferrer"><ExternalLink size={13} />{link}<ArrowUpRight size={12} /></a> : null
+          })}</div>}
+          <div className="object-detail-actions">{owner && <Link className="button button-primary" to={`/universe/${universe.id}/edit?objectId=${encodeURIComponent(object.id)}`}><Settings2 size={14} /> Edit item</Link>}{owner && <Link className="button button-glass" to={`/library?objectId=${encodeURIComponent(object.id)}`}><Plus size={14} /> Add a library item</Link>}</div>
           <div className="object-parent-context"><span>PART OF</span><Link to={`/universe/${universe.id}`}>{universe.name} <ArrowUpRight size={13} /></Link></div>
         </div>
       </section>
@@ -688,73 +775,64 @@ export function PlanetDetailPage() {
   )
 }
 
-function safeUrl(link: string) {
-  try {
-    const url = new URL(link)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '#'
-  } catch {
-    return '#'
-  }
-}
-
 export function BookmarksPage() {
-  const { store, toggleBookmark, toggleLike, cloudConfigured } = useUniverseStore()
+  const { store, toggleBookmark, toggleLike, getLikeCount, cloudConfigured } = useUniverseStore()
   const remoteWorlds = useRemotePublicUniverses(cloudConfigured)
-  const availableWorlds = cloudConfigured ? [...store.universes, ...remoteWorlds.universes] : [...store.universes, ...sampleUniverses]
-  const saved = availableWorlds.filter((item, index, list) => store.bookmarks.includes(item.id) && list.findIndex((other) => other.id === item.id) === index)
+  const availableWorlds = mergePublicUniverses(store.universes, remoteWorlds.universes, cloudConfigured ? [] : sampleUniverses)
+  const saved = [...availableWorlds, ...store.universes.filter((item) => item.visibility !== 'public')]
+    .filter((item, index, list) => store.bookmarks.includes(item.id) && list.findIndex((other) => other.id === item.id) === index)
   return (
     <div className="page-container bookmarks-page">
       <PageHeading eyebrow="YOUR SAVED WORKSPACES" title="Saved for later." description={cloudConfigured ? 'Public workspaces you saved to your account.' : 'Workspaces you want to revisit. Saved items stay in this browser.'} />
       {remoteWorlds.loading && <p className="loading-inline" role="status">Loading your saved public worlds…</p>}
       {remoteWorlds.error && <p className="inline-error" role="alert">{remoteWorlds.error}</p>}
-      {saved.length ? <div className="world-grid">{saved.map((universe) => <UniverseCard key={universe.id} universe={universe} bookmarked liked={store.likes.includes(universe.id)} likeCount={(universe.likeCount ?? 0) + Number(store.likes.includes(universe.id))} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id)} />)}</div> : <EmptyState icon={<Bookmark size={21} />} title="Your saved workspaces will appear here." action={<Link className="button button-glass" to="/explore"><Compass size={14} /> Explore workspaces</Link>}>Save any public workspace to find it here later.</EmptyState>}
+      {saved.length ? <div className="world-grid">{saved.map((universe) => <UniverseCard key={universe.id} universe={universe} bookmarked liked={store.likes.includes(universe.id)} likeCount={getLikeCount(universe)} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id, universe.likeCount)} />)}</div> : <EmptyState icon={<Bookmark size={21} />} title="Your saved workspaces will appear here." action={<Link className="button button-glass" to="/explore"><Compass size={14} /> Explore workspaces</Link>}>Save any public workspace to find it here later.</EmptyState>}
     </div>
   )
 }
 
 export function CreatorProfilePage() {
   const { username = '' } = useParams()
-  const { store, toggleFollow, toggleBookmark, toggleLike, cloudConfigured } = useUniverseStore()
+  const { store, toggleFollow, toggleBookmark, toggleLike, getLikeCount, cloudConfigured } = useUniverseStore()
   const { user } = useAuth()
   const remoteWorlds = useRemotePublicUniverses(cloudConfigured)
-  const [creatorResult, setCreatorResult] = useState<{ username: string; creators: CreatorProfile[]; error: string }>({ username: '', creators: [], error: '' })
-  const creatorLoading = cloudConfigured && creatorResult.username !== username
+  const [creatorResult, setCreatorResult] = useState<{ username: string; creator: CreatorProfile | null; error: string }>({ username: '', creator: null, error: '' })
+  const isSignedInOwner = (!cloudConfigured || Boolean(user)) && username === store.profile.username
+  const creatorLoading = cloudConfigured && !isSignedInOwner && creatorResult.username !== username
   useEffect(() => {
-    if (!cloudConfigured) return
+    if (!cloudConfigured || isSignedInOwner) return
     let active = true
-    void fetchPublicCreators()
-      .then((creators) => { if (active) setCreatorResult({ username, creators, error: '' }) })
+    void fetchPublicCreatorByUsername(username)
+      .then((creator) => { if (active) setCreatorResult({ username, creator, error: '' }) })
       .catch((cause: unknown) => {
         if (!active) return
         console.error('Could not load the public creator profile.', cause)
         setCreatorResult({
           username,
-          creators: [],
+          creator: null,
           error: cause instanceof Error ? cause.message : 'This creator profile could not be loaded.',
         })
       })
     return () => { active = false }
-  }, [cloudConfigured, username])
-  const creator: CreatorProfile | undefined = username === store.profile.username
+  }, [cloudConfigured, isSignedInOwner, username])
+  const creator: CreatorProfile | undefined = isSignedInOwner
     ? store.profile
     : cloudConfigured
-      ? creatorResult.creators.find((item) => item.username === username)
+      ? (creatorResult.username === username ? creatorResult.creator ?? undefined : undefined)
       : sampleCreators.find((item) => item.username === username)
   if (!creator && (creatorLoading || remoteWorlds.loading)) return <div className="page-container auth-loading-state" role="status">Locating this creator…</div>
   if (!creator && creatorResult.username === username && creatorResult.error) return <div className="page-container auth-loading-state" role="alert">{creatorResult.error}</div>
   if (!creator || (!creator.publicProfile && creator.id !== store.profile.id)) return <NotFoundPage />
-  const availableWorlds = cloudConfigured
-    ? [...store.universes.filter((item) => item.visibility === 'public'), ...remoteWorlds.universes]
-    : [...store.universes.filter((item) => item.visibility === 'public'), ...sampleUniverses]
-  const worlds = availableWorlds.filter((item, index, list) => item.ownerId === creator.id && list.findIndex((other) => other.id === item.id) === index)
-  const isLocal = creator.id === store.profile.id
+  const availableWorlds = mergePublicUniverses(store.universes, remoteWorlds.universes, cloudConfigured ? [] : sampleUniverses)
+  const worlds = availableWorlds.filter((item) => item.ownerId === creator.id)
+  const isLocal = isSignedInOwner || creator.id === store.profile.id
 
   return (
     <div className="page-container creator-profile-page">
       <Link className="back-link" to="/community"><ArrowLeft size={14} /> Community</Link>
       <section className="creator-profile-hero">
         <div className="creator-profile-nebula" />
-        <span className="creator-avatar-large" style={{ backgroundColor: creator.avatarColor }}>{creator.avatarUrl ? <CosmicImage src={creator.avatarUrl} alt={`${creator.name} profile`} className="creator-avatar-image" /> : creator.avatar || creator.name.slice(0, 1)}</span>
+        <span className="creator-avatar-large" style={{ backgroundColor: creator.avatarColor }}>{(creator.avatarUrl || creator.avatarImageData) ? <CosmicImage src={creator.avatarUrl || creator.avatarImageData || ''} alt={`${creator.name} profile`} className="creator-avatar-image" storagePath={creator.avatarPath} /> : creator.avatar || creator.name.slice(0, 1)}</span>
         <div><div className="eyebrow"><span /> CREATOR PROFILE {isLocal ? '· YOUR PUBLIC PREVIEW' : ''}</div><h1>{creator.name}</h1><span className="creator-handle">@{creator.username}</span><p>{creator.bio || 'Finding new ways to bring ideas together.'}</p></div>
         {!isLocal && (cloudConfigured && !user
           ? <Link className="button button-glass" to="/login">Sign in to follow</Link>
@@ -762,33 +840,63 @@ export function CreatorProfilePage() {
         <div className="creator-profile-count"><strong>{worlds.length}</strong><span>PUBLIC WORKSPACES</span></div>
       </section>
       <div className="section-heading compact-heading"><div><div className="eyebrow"><span className="eyebrow-index">01</span> WORKSPACES BY {creator.name.toUpperCase()}</div><h2>Made to be explored.</h2></div></div>
-      {worlds.length ? <div className="world-grid">{worlds.map((universe) => <UniverseCard key={universe.id} universe={universe} bookmarked={store.bookmarks.includes(universe.id)} liked={store.likes.includes(universe.id)} likeCount={(universe.likeCount ?? 0) + Number(store.likes.includes(universe.id))} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id)} />)}</div> : <EmptyState icon={<Layers3 size={21} />} title="No public workspaces yet.">This creator has not shared a public workspace.</EmptyState>}
+      {worlds.length ? <div className="world-grid">{worlds.map((universe) => <UniverseCard key={universe.id} universe={universe} bookmarked={store.bookmarks.includes(universe.id)} liked={store.likes.includes(universe.id)} likeCount={getLikeCount(universe)} onBookmark={() => toggleBookmark(universe.id)} onLike={() => toggleLike(universe.id, universe.likeCount)} />)}</div> : <EmptyState icon={<Layers3 size={21} />} title="No public workspaces yet.">This creator has not shared a public workspace.</EmptyState>}
     </div>
   )
 }
 
 export function ProfilePage() {
-  const { store, updateProfile, cloudConfigured } = useUniverseStore()
+  const { store, updateProfile, uploadImage, flushCloudSync, cloudConfigured, cloudError } = useUniverseStore()
   const [name, setName] = useState(store.profile.name)
   const [username, setUsername] = useState(store.profile.username)
   const [bio, setBio] = useState(store.profile.bio)
   const [saved, setSaved] = useState(false)
   const [avatarError, setAvatarError] = useState('')
+  const [avatarUploading, setAvatarUploading] = useState(false)
+  const [formError, setFormError] = useState('')
+  const saveTimerRef = useRef<number | null>(null)
   const owned = store.universes.length
   const publicCount = store.universes.filter((universe) => universe.visibility === 'public').length
   const avatars = ['CE', 'ME', '♡', '✿', '◇']
 
+  useEffect(() => {
+    setName(store.profile.name)
+    setUsername(store.profile.username)
+    setBio(store.profile.bio)
+  }, [store.profile.bio, store.profile.name, store.profile.username])
+
+  useEffect(() => () => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+  }, [])
+
   const saveProfile = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    updateProfile({ name: name.trim(), username: username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, ''), bio: bio.trim() })
+    const cleanName = name.trim()
+    const cleanUsername = normalizeUsername(username)
+    if (cleanName.length < 2) {
+      setFormError('Display name must be at least 2 characters.')
+      return
+    }
+    if (cleanUsername.length < 2 || cleanUsername.length > 32) {
+      setFormError('Username must contain 2–32 letters, numbers, underscores, or hyphens.')
+      return
+    }
+    setFormError('')
+    updateProfile({ name: cleanName, username: cleanUsername, bio: bio.trim() })
+    setUsername(cleanUsername)
     setSaved(true)
-    window.setTimeout(() => setSaved(false), 2500)
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = window.setTimeout(() => {
+      setSaved(false)
+      saveTimerRef.current = null
+    }, 2500)
   }
 
   const chooseAvatar = (file?: File) => {
     if (!file) return
-    if (!file.type.startsWith('image/') || file.size > 1_500_000) {
-      setAvatarError('Choose an image under 1.5 MB.')
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setAvatarError(validationError)
       return
     }
     const reader = new FileReader()
@@ -797,8 +905,22 @@ export function ProfilePage() {
         setAvatarError('This image could not be read. Try a different file.')
         return
       }
-      updateProfile({ avatarImageData: reader.result, avatarPath: undefined, avatarUrl: '' })
+      const dataUrl = reader.result
       setAvatarError('')
+      setAvatarUploading(true)
+      void uploadImage('profile', 'avatar', dataUrl)
+        .then(async (uploaded) => {
+          updateProfile({
+            avatarImageData: uploaded.path ? undefined : uploaded.url,
+            avatarPath: uploaded.path,
+            avatarUrl: uploaded.url,
+          })
+          if (cloudConfigured) await flushCloudSync()
+        })
+        .catch((error: unknown) => {
+          setAvatarError(error instanceof Error ? error.message : 'Avatar upload failed. Please try again.')
+        })
+        .finally(() => setAvatarUploading(false))
     }
     reader.onerror = () => setAvatarError('This image could not be read. Try a different file.')
     reader.readAsDataURL(file)
@@ -809,14 +931,15 @@ export function ProfilePage() {
       <PageHeading eyebrow="YOUR PROFILE" title="Make it yours." description={cloudConfigured ? 'Update the profile people see when you share public work.' : 'This local profile is used when you share public work from this browser.'} action={<Link className="button button-glass" to={`/creator/${store.profile.username}`}><Eye size={14} /> Preview profile</Link>} />
       <div className="profile-layout">
         <form className="cosmic-form profile-form" onSubmit={saveProfile}>
-          <div className="profile-avatar-preview" style={{ backgroundColor: store.profile.avatarColor }}>{(store.profile.avatarUrl || store.profile.avatarImageData) ? <><CosmicImage src={store.profile.avatarUrl || store.profile.avatarImageData || ''} alt={`${store.profile.name} avatar`} /><button type="button" className="icon-action" onClick={() => updateProfile({ avatarImageData: '', avatarPath: undefined, avatarUrl: '' })} aria-label="Remove profile image"><Trash2 size={12} /></button></> : store.profile.avatar || store.profile.name.slice(0, 1)}</div>
-          <fieldset className="avatar-picker"><legend>Choose an avatar mark</legend><div>{avatars.map((avatar, index) => <button key={avatar} type="button" className={store.profile.avatar === avatar ? 'is-selected' : ''} style={{ '--avatar-tone': ['#9e91b4', '#b48f78', '#91a5b4', '#a7b49b', '#c4a47f'][index] } as CSSProperties} aria-pressed={store.profile.avatar === avatar} onClick={() => updateProfile({ avatar, avatarColor: ['#9e91b4', '#b48f78', '#91a5b4', '#a7b49b', '#c4a47f'][index] })}>{avatar}</button>)}</div></fieldset>
-          <label>Profile image <span>Optional · maximum 1.5 MB</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => chooseAvatar(event.target.files?.[0])} /></label>
+          <div className="profile-avatar-preview" style={{ backgroundColor: store.profile.avatarColor }}>{(store.profile.avatarUrl || store.profile.avatarImageData) ? <><CosmicImage src={store.profile.avatarUrl || store.profile.avatarImageData || ''} alt={`${store.profile.name} avatar`} storagePath={store.profile.avatarPath} /><button type="button" className="icon-action" onClick={() => updateProfile({ avatarImageData: '', avatarPath: undefined, avatarUrl: '' })} aria-label="Remove profile image"><Trash2 size={12} /></button></> : store.profile.avatar || store.profile.name.slice(0, 1)}</div>
+          <fieldset className="avatar-picker"><legend>Choose an avatar mark</legend><div>{avatars.map((avatar, index) => <button key={avatar} type="button" className={store.profile.avatar === avatar ? 'is-selected' : ''} style={{ '--avatar-tone': ['#9e91b4', '#b48f78', '#91a5b4', '#a7b49b', '#c4a47f'][index] } as CSSProperties} aria-pressed={store.profile.avatar === avatar} onClick={() => updateProfile({ avatar, avatarColor: ['#9e91b4', '#b48f78', '#91a5b4', '#a7b49b', '#c4a47f'][index], avatarImageData: '', avatarPath: undefined, avatarUrl: '' })}>{avatar}</button>)}</div></fieldset>
+          <label>Profile image <span>{avatarUploading ? 'Uploading avatar…' : 'Optional · JPG, PNG, WebP, GIF, or AVIF · max 1.5 MB'}</span><input type="file" disabled={avatarUploading} accept={ALLOWED_IMAGE_ACCEPT} onChange={(event) => { chooseAvatar(event.target.files?.[0]); event.target.value = '' }} /></label>
           {avatarError && <p className="inline-error" role="alert">{avatarError}</p>}
           <label>Display name<input required minLength={2} maxLength={40} value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label>Username<input required minLength={2} maxLength={24} pattern="[A-Za-z0-9_-]+" value={username} onChange={(event) => setUsername(event.target.value)} /><span>Letters, numbers, underscores, and hyphens.</span></label>
           <label>Short bio<textarea rows={4} maxLength={220} value={bio} onChange={(event) => setBio(event.target.value)} placeholder="What are you working on lately?" /></label>
           <div className="profile-privacy-row"><span><strong>Public profile</strong><small>Show your name and workspaces marked Public on your profile.</small></span><input type="checkbox" checked={store.profile.publicProfile} onChange={(event) => updateProfile({ publicProfile: event.target.checked })} aria-label="Public profile" /></div>
+          {(formError || (cloudConfigured && cloudError)) && <p className="inline-error" role="alert">{formError || cloudError}</p>}
           <button className="button button-primary" type="submit">{saved ? <CheckCircle2 size={14} /> : <Check size={14} />}{saved ? 'Profile saved' : 'Save profile'}</button>
         </form>
         <aside className="profile-overview">
@@ -831,17 +954,39 @@ export function ProfilePage() {
 }
 
 export function SettingsPage() {
-  const { store, updatePreferences, updateProfile, cloudConfigured } = useUniverseStore()
+  const { store, updatePreferences, updateProfile, restoreStore, cloudConfigured } = useUniverseStore()
+  const { user } = useAuth()
   const [notice, setNotice] = useState('')
+  const [restoreError, setRestoreError] = useState('')
   const exportData = () => {
     const blob = new Blob([serializeWorkspaceBackup(store)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = 'learniverse-backup.json'
+    document.body.appendChild(anchor)
     anchor.click()
-    URL.revokeObjectURL(url)
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setRestoreError('')
     setNotice('A backup of your current Learniverse workspace was downloaded.')
+  }
+
+  const importData = async (file?: File) => {
+    if (!file) return
+    try {
+      const content = await file.text()
+      const restored = restoreWorkspaceBackup(content, store.profile.id)
+      if (!window.confirm(`Restore backup containing ${restored.universes.length} workspace(s) and ${restored.library.length} library item(s)? This replaces your current workspace state.`)) {
+        return
+      }
+      restoreStore(restored)
+      setRestoreError('')
+      setNotice(`Backup restored with ${restored.universes.length} workspace(s) and ${restored.library.length} library item(s).`)
+    } catch (error) {
+      setNotice('')
+      setRestoreError(error instanceof Error ? error.message : 'This backup file could not be restored.')
+    }
   }
 
   return (
@@ -865,11 +1010,17 @@ export function SettingsPage() {
         <label className="setting-row"><span><strong>Show my profile in Explore</strong><small>Let people find your profile in the creator directory.</small></span><input type="checkbox" checked={store.profile.publicProfile} onChange={(event) => updateProfile({ publicProfile: event.target.checked })} aria-label="Show my profile in Explore" /></label>
       </section>
       <section className="settings-card">
-        <div className="settings-title"><span><Copy size={16} /></span><div><h2>Your data</h2><p>{cloudConfigured ? 'Download a backup of your current workspace data.' : 'Your work is saved in this browser. Download a backup before clearing site data.'}</p></div></div>
-        <div className="settings-actions"><button className="button button-glass" type="button" onClick={exportData}><ArrowDown size={14} /> Download backup</button><Link className="button button-glass" to="/my-universes">Manage workspaces <Layers3 size={14} /></Link><Link className="button button-glass" to="/library">Open My Library <BookOpen size={14} /></Link></div>
+        <div className="settings-title"><span><Copy size={16} /></span><div><h2>Your data</h2><p>{cloudConfigured ? 'Download or restore a backup of your current workspace data.' : 'Your work is saved in this browser. Download a backup before clearing site data, or restore one anytime.'}</p></div></div>
+        <div className="settings-actions">
+          <button className="button button-glass" type="button" onClick={exportData}><ArrowDown size={14} /> Download backup</button>
+          <label className="button button-glass">Restore backup<input type="file" accept="application/json,.json" hidden onChange={(event) => { void importData(event.target.files?.[0]); event.target.value = '' }} /></label>
+          <Link className="button button-glass" to="/my-universes">Manage workspaces <Layers3 size={14} /></Link>
+          <Link className="button button-glass" to="/library">Open My Library <BookOpen size={14} /></Link>
+        </div>
       </section>
+      {restoreError && <p className="inline-error" role="alert">{restoreError}</p>}
       {notice && <p className="share-feedback" role="status">{notice}</p>}
-      <p className="backend-disclaimer"><LockKeyhole size={14} /> Without an account, your work stays in this browser. Avoid saving sensitive information here, and review your account’s privacy settings before sharing.</p>
+      <p className="backend-disclaimer"><LockKeyhole size={14} /> {cloudConfigured && user ? 'Your workspace is synced with your Learniverse account. Download a backup occasionally to keep an offline copy, and review your privacy settings before sharing.' : 'Without an account, your work stays in this browser. Avoid saving sensitive information here, and review your privacy settings before sharing.'}</p>
     </div>
   )
 }
