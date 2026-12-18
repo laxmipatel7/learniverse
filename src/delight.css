@@ -1,0 +1,236 @@
+/* ==========================================================================
+   LEARNIVERSE Delight Layer — Living Auras, Ribbon Flow, Draggable Stickers,
+   Like/Save Pop Halos, Shimmer Borders & Micro-Playfulness
+   ========================================================================== */
+
+/* ---------- 1. Pastel Petal & Sparkle Cursor Canvas ---------- */
+.ambient-cursor-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+
+/* ---------- 2. Pointer-Following Liquid Light Aura ---------- */
+.ambient-cursor-aura {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    420px circle at calc((var(--ptr-x, 0) * 0.5 + 0.5) * 100%) calc((var(--ptr-y, 0) * 0.5 + 0.5) * 100%),
+    rgba(220, 198, 252, 0.30) 0%,
+    rgba(252, 214, 224, 0.16) 36%,
+    transparent 70%
+  );
+  transition: background 120ms linear;
+}
+
+/* ---------- 3. Flowing Shimmer Along Background SVG Curves ---------- */
+.ambient-curves path {
+  stroke-dasharray: 24 14 8 220;
+  animation: lv-ribbon-flow 22s linear infinite;
+}
+
+.ambient-curves path:nth-child(2) {
+  animation-duration: 28s;
+  animation-direction: reverse;
+}
+
+.ambient-curves path:nth-child(3) {
+  animation-duration: 34s;
+}
+
+@keyframes lv-ribbon-flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -540; }
+}
+
+/* ---------- 4. Draggable Hero Collage Stickers ---------- */
+.collage-draggable {
+  cursor: grab;
+  touch-action: none;
+  animation: none;
+  user-select: none;
+}
+
+.collage-draggable:active {
+  cursor: grabbing;
+}
+
+/* ---------- 5. Like / Save / Active Pop Halo Burst ---------- */
+.icon-action {
+  position: relative;
+}
+
+.icon-action.is-active {
+  animation: lv-pop-bounce 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.icon-action.is-active::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 1.5px solid color-mix(in srgb, var(--primary) 55%, #d88ca4);
+  opacity: 0;
+  pointer-events: none;
+  animation: lv-halo-ring 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes lv-pop-bounce {
+  0% { transform: scale(1); }
+  36% { transform: scale(1.22) rotate(-6deg); }
+  70% { transform: scale(0.94) rotate(3deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+
+@keyframes lv-halo-ring {
+  0% { opacity: 0.72; transform: scale(0.85); }
+  100% { opacity: 0; transform: scale(1.38); }
+}
+
+/* ---------- 6. Brand Lockup Micro-Playfulness ---------- */
+.brand-mark {
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+}
+
+.brand-lockup:hover .brand-mark {
+  transform: rotate(-10deg) scale(1.08);
+  box-shadow: 0 8px 22px rgba(108, 70, 155, 0.24);
+}
+
+/* ---------- 7. Prismatic Gliding Border on Major Hero Shells ---------- */
+.profile-hero-shell,
+.explore-banner,
+.community-feature {
+  position: relative;
+}
+
+.profile-hero-shell::after,
+.explore-banner::after,
+.community-feature::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--lv-angle),
+    transparent 0deg,
+    rgba(196, 168, 240, 0.72) 55deg,
+    rgba(246, 192, 212, 0.68) 110deg,
+    transparent 175deg,
+    rgba(250, 210, 184, 0.58) 250deg,
+    rgba(182, 224, 200, 0.54) 300deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.68;
+  animation: lv-border-rotate 14s linear infinite;
+}
+
+/* ---------- 8. Soft Breathing Aura Behind Profile Avatar ---------- */
+.profile-avatar-frame::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--profile-accent, #9e91b4) 48%, #f0c2d6) 0%,
+    transparent 70%
+  );
+  opacity: 0.55;
+  animation: lv-avatar-breathe 5.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes lv-avatar-breathe {
+  0%, 100% { transform: scale(0.96); opacity: 0.42; }
+  50% { transform: scale(1.08); opacity: 0.72; }
+}
+
+/* ---------- 9. Interactive Step Number Tilt & Stat Shimmer ---------- */
+.step-card:hover .step-badge {
+  display: inline-block;
+  transform: translateY(-3px) rotate(-6deg) scale(1.1);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.step-badge {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stat-tile,
+.profile-stat-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.stat-tile::after,
+.profile-stat-card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -80%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.55) 50%, transparent 80%);
+  transform: skewX(-18deg);
+  pointer-events: none;
+  transition: left 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stat-tile:hover::after,
+.profile-stat-card:hover::after {
+  left: 140%;
+}
+
+/* ---------- 10. Floating Tag Micro-Bounce ---------- */
+.banner-floating-chip {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+}
+
+.banner-floating-chip:hover {
+  transform: translateY(-3px) rotate(-2deg) scale(1.05);
+  box-shadow: 0 14px 28px rgba(72, 50, 110, 0.14);
+}
+
+/* ---------- 11. Subtle Card Swatch Reveal on Hover ---------- */
+.collage-swatch {
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+}
+
+.collage-card-main:hover .collage-swatch:nth-child(1) { transform: translateY(-4px) rotate(-2deg); }
+.collage-card-main:hover .collage-swatch:nth-child(2) { transform: translateY(-7px) rotate(1.5deg); }
+.collage-card-main:hover .collage-swatch:nth-child(3) { transform: translateY(-4px) rotate(2.5deg); }
+
+/* ---------- 12. Reduced Motion & Touch Safeguards ---------- */
+@media (pointer: coarse) {
+  .ambient-cursor-canvas,
+  .ambient-cursor-aura {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-cursor-canvas,
+  .ambient-cursor-aura {
+    display: none;
+  }
+
+  .ambient-curves path,
+  .profile-hero-shell::after,
+  .explore-banner::after,
+  .community-feature::after,
+  .profile-avatar-frame::before,
+  .icon-action.is-active,
+  .icon-action.is-active::after {
+    animation: none;
+  }
+}

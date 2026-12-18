@@ -442,7 +442,12 @@ export function UniverseProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (activeSessionGeneration.current !== generation) return
         console.error('Could not synchronize the Learniverse workspace to Supabase.', error)
-        setCloudError(error instanceof Error ? error.message : 'Could not save your cloud workspace.')
+        const message = error instanceof Error
+          ? error.message
+          : (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
+            ? error.message
+            : 'Could not save your cloud workspace.'
+        setCloudError(message)
         throw error
       } finally {
         if (activeSessionGeneration.current === generation) setCloudSyncing(false)

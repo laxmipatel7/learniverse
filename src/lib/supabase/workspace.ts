@@ -41,14 +41,25 @@ export function resetCloudWorkspaceSessionState(userId: string | null = null) {
   pendingMediaRemovals.clear()
 }
 
-function assertNoError<T>(result: { data: T | null; error: { message: string } | null }): NonNullable<T> {
-  if (result.error) throw result.error
-  if (result.data === null) throw new Error('Supabase returned no data for a required query.')
+function toSupabaseError(error: { message?: string; details?: string | null; hint?: string | null; code?: string | null }, context?: string): Error {
+  const parts = [
+    context ? `${context}:` : '',
+    error.message || 'Unknown Supabase error.',
+    error.details ? `(${error.details})` : '',
+    error.hint ? `Hint: ${error.hint}` : '',
+    error.code ? `[${error.code}]` : '',
+  ].filter(Boolean)
+  return new Error(parts.join(' '))
+}
+
+function assertNoError<T>(result: { data: T | null; error: { message: string; details?: string | null; hint?: string | null; code?: string | null } | null }, context?: string): NonNullable<T> {
+  if (result.error) throw toSupabaseError(result.error, context)
+  if (result.data === null) throw new Error(context ? `${context}: Supabase returned no data.` : 'Supabase returned no data for a required query.')
   return result.data as NonNullable<T>
 }
 
-function ensureSuccess(result: { error: { message: string } | null }) {
-  if (result.error) throw result.error
+function ensureSuccess(result: { error: { message: string; details?: string | null; hint?: string | null; code?: string | null } | null }, context?: string) {
+  if (result.error) throw toSupabaseError(result.error, context)
 }
 
 async function removeMedia(paths: Array<string | null | undefined>, ownerUserId?: string) {
@@ -587,8 +598,7 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
     reducedMotion: store.preferences.reducedMotion,
     onboardingStatus: store.preferences.onboardingStatus,
   }
-  const profilePayload: Omit<Database['public']['Tables']['profiles']['Insert'], 'preferences'> = {
-    id: userId,
+  const profileUpdatePayload: Omit<Database['public']['Tables']['profiles']['Insert'], 'id'> = {
     username: store.profile.username,
     display_name: store.profile.name,
     bio: store.profile.bio,
@@ -596,13 +606,25 @@ async function synchronizeOwnedRecords(userId: string, store: CosmicStore) {
     avatar_path: avatarPath,
     avatar_color: store.profile.avatarColor,
     public_profile: store.profile.publicProfile,
+    preferences: preferencesPayload,
   }
-  ensureSuccess(await client.from('profiles').upsert(profilePayload, { onConflict: 'id' }))
-  ensureSuccess(await client.from('profiles')
-    .update({ preferences: preferencesPayload })
+  const updatedProfileResult = await client.from('profiles')
+    .update(profileUpdatePayload)
     .eq('id', userId)
     .select('id')
-    .single())
+    .maybeSingle()
+  if (updatedProfileResult.error) {
+    throw toSupabaseError(updatedProfileResult.error, 'Could not update profile')
+  }
+  if (!updatedProfileResult.data) {
+    ensureSuccess(
+      await client.from('profiles').insert({
+        id: userId,
+        ...profileUpdatePayload,
+      }),
+      'Could not create profile',
+    )
+  }
   if (previousProfileResult.data?.avatar_path && previousProfileResult.data.avatar_path !== avatarPath) {
     await removeMediaBestEffort([previousProfileResult.data.avatar_path], userId)
   }

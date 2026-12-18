@@ -19,7 +19,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import CosmicImage from '../components/CosmicImage'
+import { ScrollReveal, TiltCard } from '../components/InteractivePrimitives'
 import { getObjectTypeLabel, sampleUniverses, type LibraryEntry, type LibraryKind } from '../data/multiverse'
 import { ALLOWED_IMAGE_ACCEPT, safeExternalUrl, validateImageFile } from '../lib/validation.mjs'
 import { isDataImageUrl } from '../lib/media.mjs'
@@ -135,6 +137,7 @@ export function CosmicLibraryPage() {
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [editing, setEditing] = useState<LibraryEntry | null>(null)
   const [creating, setCreating] = useState(Boolean(initialObjectId))
+  const reducedMotion = useReducedMotion()
 
   const categories = [...new Set(store.library.map((entry) => entry.category).filter(Boolean))]
   const entries = useMemo(() => {
@@ -184,7 +187,19 @@ export function CosmicLibraryPage() {
     <div className="page-container library-page">
       <div className="page-heading"><div><div className="eyebrow"><span /> YOUR SAVED IDEAS</div><h1>My Library.</h1><p>Keep notes, projects, links, and images together. Attach an item to a workspace to find it there too.</p></div><button className="button button-primary" type="button" onClick={() => { setEditing(null); setCreating(true) }}><Plus size={14} /> Add to library</button></div>
       <div className="library-intro-strip"><Bookmark size={18} aria-hidden="true" /><div><span>A PLACE FOR THE THINGS YOU WANT TO KEEP</span><p>Save an idea, add a note to a workspace item, or keep a useful reference close.</p></div><span className="library-local-chip"><Bookmark size={12} /> {cloudConfigured ? 'SYNCED TO ACCOUNT' : 'SAVED ON THIS DEVICE'}</span></div>
-      {(creating || editing) && <LibraryEntryForm key={editing?.id ?? 'new-entry'} entry={editing ?? undefined} initialObjectId={initialObjectId} onCancel={() => { setEditing(null); setCreating(false) }} onSave={saveEntry} />}
+      <AnimatePresence initial={false}>
+        {(creating || editing) && (
+          <motion.div
+            key={editing?.id ?? 'new-entry'}
+            initial={reducedMotion ? false : { opacity: 0, y: -12, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reducedMotion ? undefined : { opacity: 0, y: -10, scale: 0.99 }}
+            transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <LibraryEntryForm key={editing?.id ?? 'new-entry'} entry={editing ?? undefined} initialObjectId={initialObjectId} onCancel={() => { setEditing(null); setCreating(false) }} onSave={saveEntry} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <div className="library-toolbar">
         <label className="search-field"><Search size={16} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your library..." aria-label="Search My Library" />{query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}</label>
         <label className="select-field"><span>ENTRY TYPE</span><select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}><option value="all">All types</option>{kinds.map((item) => <option value={item} key={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}</select><ChevronDown size={13} /></label>
@@ -194,24 +209,28 @@ export function CosmicLibraryPage() {
       <div className="library-results-count"><span>{entries.length} saved {entries.length === 1 ? 'entry' : 'entries'}</span><span>{store.library.length} total items</span></div>
       {entries.length ? (
         <div className="library-entry-grid">
-          {entries.map((entry) => {
+          {entries.map((entry, index) => {
             const Icon = kindIcons[entry.kind]
             const attachedObject = entry.objectId ? objectName(entry.objectId) : null
             return (
-              <article className={`library-entry-card${entry.imageData ? ' has-image' : ''}`} key={entry.id}>
-                {entry.imageData ? <CosmicImage src={entry.imageData} alt={entry.title} className="library-entry-image" storagePath={entry.attachmentPath} /> : <div className={`library-entry-art kind-${entry.kind}`}><span className="library-entry-icon"><Icon size={20} /></span></div>}
-                <div className="library-entry-content"><div className="library-entry-kicker"><span>{entry.kind.toUpperCase()}</span><span>{entry.category}</span></div><h2>{entry.title}</h2>{entry.description && <p>{entry.description}</p>}{entry.content && <blockquote>{entry.content}</blockquote>}
-                  {entry.tags.length > 0 && <div className="object-tag-row">{entry.tags.map((tag, index) => <span key={`${entry.id}-tag-${index}-${tag}`}>#{tag}</span>)}</div>}
-                  {entry.links.length > 0 && <div className="library-entry-links">{entry.links.map((link, index) => {
-                    const href = safeExternalUrl(link)
-                    return href
-                      ? <a href={href} target="_blank" rel="noreferrer" key={`${entry.id}-link-${index}-${link}`}><ExternalLink size={12} />{link}<ArrowUpRight size={11} /></a>
-                      : <span className="invalid-link" key={`${entry.id}-link-${index}-${link}`}><Link2 size={12} />{link}</span>
-                  })}</div>}
-                  {entry.objectId && <div className="library-attachment">{attachedObject ? <Link to={`/planet/${entry.objectId}`}><Layers3 size={12} /> {attachedObject.name} <span>· ITEM</span><ArrowUpRight size={11} /></Link> : <span className="orphaned-attachment"><Link2 size={12} /> Attached item is no longer available</span>}</div>}
-                  <footer><span>ADDED {new Date(entry.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}</span><div><button type="button" className={`icon-action${entry.favorite ? ' is-active' : ''}`} aria-label={entry.favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={entry.favorite} onClick={() => toggleLibraryFavorite(entry.id)}><Heart size={14} fill={entry.favorite ? 'currentColor' : 'none'} /></button><button type="button" className="icon-action" onClick={() => { setCreating(false); setEditing(entry) }} aria-label={`Edit ${entry.title}`}><SettingsIcon /></button><button type="button" className="icon-action danger-action" onClick={() => { if (window.confirm(`Delete “${entry.title}” from My Library?`)) deleteLibraryEntry(entry.id) }} aria-label={`Delete ${entry.title}`}><Trash2 size={14} /></button></div></footer>
-                </div>
-              </article>
+              <ScrollReveal key={entry.id} delay={Math.min(index * 0.04, 0.24)}>
+                <TiltCard maxTilt={4}>
+                  <article className={`library-entry-card${entry.imageData ? ' has-image' : ''}`}>
+                    {entry.imageData ? <CosmicImage src={entry.imageData} alt={entry.title} className="library-entry-image" storagePath={entry.attachmentPath} /> : <div className={`library-entry-art kind-${entry.kind}`}><span className="library-entry-icon"><Icon size={20} /></span></div>}
+                    <div className="library-entry-content"><div className="library-entry-kicker"><span>{entry.kind.toUpperCase()}</span><span>{entry.category}</span></div><h2>{entry.title}</h2>{entry.description && <p>{entry.description}</p>}{entry.content && <blockquote>{entry.content}</blockquote>}
+                      {entry.tags.length > 0 && <div className="object-tag-row">{entry.tags.map((tag, tagIndex) => <span key={`${entry.id}-tag-${tagIndex}-${tag}`}>#{tag}</span>)}</div>}
+                      {entry.links.length > 0 && <div className="library-entry-links">{entry.links.map((link, linkIndex) => {
+                        const href = safeExternalUrl(link)
+                        return href
+                          ? <a href={href} target="_blank" rel="noreferrer" key={`${entry.id}-link-${linkIndex}-${link}`}><ExternalLink size={12} />{link}<ArrowUpRight size={11} /></a>
+                          : <span className="invalid-link" key={`${entry.id}-link-${linkIndex}-${link}`}><Link2 size={12} />{link}</span>
+                      })}</div>}
+                      {entry.objectId && <div className="library-attachment">{attachedObject ? <Link to={`/planet/${entry.objectId}`}><Layers3 size={12} /> {attachedObject.name} <span>· ITEM</span><ArrowUpRight size={11} /></Link> : <span className="orphaned-attachment"><Link2 size={12} /> Attached item is no longer available</span>}</div>}
+                      <footer><span>ADDED {new Date(entry.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}</span><div><button type="button" className={`icon-action${entry.favorite ? ' is-active' : ''}`} aria-label={entry.favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={entry.favorite} onClick={() => toggleLibraryFavorite(entry.id)}><Heart size={14} fill={entry.favorite ? 'currentColor' : 'none'} /></button><button type="button" className="icon-action" onClick={() => { setCreating(false); setEditing(entry) }} aria-label={`Edit ${entry.title}`}><SettingsIcon /></button><button type="button" className="icon-action danger-action" onClick={() => { if (window.confirm(`Delete “${entry.title}” from My Library?`)) deleteLibraryEntry(entry.id) }} aria-label={`Delete ${entry.title}`}><Trash2 size={14} /></button></div></footer>
+                    </div>
+                  </article>
+                </TiltCard>
+              </ScrollReveal>
             )
           })}
         </div>
