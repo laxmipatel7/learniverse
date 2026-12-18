@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { CelestialObject, UniverseDocument } from '../data/multiverse'
+import { universeThemes, type CelestialObject, type UniverseDocument } from '../data/multiverse'
 
 type UniverseCanvasProps = {
   universe: UniverseDocument
@@ -120,10 +120,10 @@ function createObjectGroup(item: CelestialObject, seed: number, scene: THREE.Sce
   const material = new THREE.MeshStandardMaterial({
     color: item.type === 'star' ? '#fff1cf' : '#ffffff',
     ...(texture ? { map: texture } : {}),
-    roughness: item.type === 'star' ? 0.28 : 0.86,
+    roughness: item.type === 'star' ? 0.52 : 0.86,
     metalness: item.type === 'star' ? 0.05 : 0.01,
     emissive: item.type === 'star' ? item.color : '#000000',
-    emissiveIntensity: item.type === 'star' ? 2.6 : 0,
+    emissiveIntensity: item.type === 'star' ? 0.65 : 0,
   })
   const sphere = new THREE.Mesh(geometry, material)
   sphere.userData.objectId = item.id
@@ -135,7 +135,7 @@ function createObjectGroup(item: CelestialObject, seed: number, scene: THREE.Sce
       new THREE.MeshBasicMaterial({
         color: item.color,
         transparent: true,
-        opacity: 0.1,
+        opacity: 0.06,
         side: THREE.BackSide,
         depthWrite: false,
       }),
@@ -149,27 +149,13 @@ function createObjectGroup(item: CelestialObject, seed: number, scene: THREE.Sce
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      opacity: 0.82,
+      opacity: 0.3,
     }))
     glow.scale.set(item.size * 8, item.size * 8, 1)
     group.add(glow)
-    scene.add(new THREE.PointLight(item.color, 38, 42, 2))
+    scene.add(new THREE.PointLight(item.color, 5, 28, 2))
   }
   return { group, clickable: sphere }
-}
-
-function addOrbit(parent: THREE.Object3D, radius: number) {
-  if (radius < 0.7) return
-  const points = Array.from({ length: 121 }, (_, index) => {
-    const angle = (index / 120) * Math.PI * 2
-    return new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
-  })
-  const geometry = new THREE.BufferGeometry().setFromPoints(points)
-  const line = new THREE.LineLoop(
-    geometry,
-    new THREE.LineBasicMaterial({ color: '#b5c5d5', transparent: true, opacity: 0.12 }),
-  )
-  parent.add(line)
 }
 
 function UniverseCanvas({
@@ -194,6 +180,7 @@ function UniverseCanvas({
     object.position.y,
     object.position.z,
   ]))
+  const sceneBackground = universeThemes.find((theme) => theme.id === universe.themeId)?.background ?? '#f1f3f1'
   const [canvasFailure, setCanvasFailure] = useState<{
     universeId: string
     name: string
@@ -205,7 +192,7 @@ function UniverseCanvas({
   const canvasError = canvasFailure
     && canvasFailure.universeId === universe.id
     && canvasFailure.name === universe.name
-    && canvasFailure.backgroundColor === universe.backgroundColor
+    && canvasFailure.backgroundColor === sceneBackground
     && canvasFailure.sceneSignature === sceneSignature
     && canvasFailure.reducedMotion === reducedMotion
     ? canvasFailure.message
@@ -233,7 +220,7 @@ function UniverseCanvas({
       const failure = {
         universeId: universe.id,
         name: universe.name,
-        backgroundColor: universe.backgroundColor,
+        backgroundColor: sceneBackground,
         sceneSignature,
         reducedMotion,
         message: '3D rendering is unavailable in this browser. You can still edit every object from the hierarchy.',
@@ -243,9 +230,8 @@ function UniverseCanvas({
     }
 
     const scene = new THREE.Scene()
-    const background = new THREE.Color(universe.backgroundColor || '#06080d')
+    const background = new THREE.Color(sceneBackground)
     scene.background = background
-    scene.fog = new THREE.FogExp2(background, 0.012)
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150)
     camera.position.set(0, 7.5, 12.5)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8))
@@ -262,53 +248,16 @@ function UniverseCanvas({
     controls.minDistance = 4.5
     controls.maxDistance = 35
     controls.maxPolarAngle = Math.PI * 0.88
-    scene.add(new THREE.AmbientLight('#a9b7ce', 1.7))
-    scene.add(new THREE.HemisphereLight('#a2bad6', '#1d1b25', 1.05))
-
-    const starCount = 1300
-    const positions = new Float32Array(starCount * 3)
-    for (let index = 0; index < starCount; index += 1) {
-      const radius = 18 + Math.random() * 68
-      const theta = Math.random() * Math.PI * 2
-      const vertical = (Math.random() - 0.5) * 56
-      positions[index * 3] = Math.cos(theta) * radius
-      positions[index * 3 + 1] = vertical
-      positions[index * 3 + 2] = Math.sin(theta) * radius
-    }
-    const starGeometry = new THREE.BufferGeometry()
-    starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const starField = new THREE.Points(
-      starGeometry,
-      new THREE.PointsMaterial({ color: '#dce4f2', size: 0.055, transparent: true, opacity: 0.76, sizeAttenuation: true }),
-    )
-    scene.add(starField)
+    scene.add(new THREE.AmbientLight('#fffaf5', 1.2))
+    scene.add(new THREE.HemisphereLight('#f5f3ed', '#a8a9a0', 0.75))
 
     const groups = new Map<string, THREE.Group>()
     const clickableObjects: THREE.Object3D[] = []
-    const motionObjects: { group: THREE.Group; item: CelestialObject; angle: number; radius: number; speed: number }[] = []
     const sortedObjects = [...sceneObjects].sort((a, b) => {
       if (a.type === 'star') return -1
       if (b.type === 'star') return 1
       return a.parentId === b.id ? 1 : b.parentId === a.id ? -1 : 0
     })
-    const starGroup = new THREE.Group()
-    starGroup.name = 'Distant nebulae'
-    scene.add(starGroup)
-    for (let index = 0; index < 5; index += 1) {
-      const color = ['#7d75aa', '#537b9b', '#a16e90', '#668a8a', '#b08b73'][index]
-      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: makeNebulaTexture(color),
-        color,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.23,
-      }))
-      const angle = index * 1.17
-      sprite.position.set(Math.cos(angle) * (8 + index * 2), (index % 2 ? 1 : -1) * (2 + index), Math.sin(angle) * (8 + index * 2))
-      sprite.scale.set(15 + index * 2, 8 + index, 1)
-      starGroup.add(sprite)
-    }
-
     sortedObjects.forEach((item, index) => {
       const { group, clickable } = createObjectGroup(item, index + item.id.length, scene)
       const parent = item.parentId ? groups.get(item.parentId) : undefined
@@ -317,20 +266,6 @@ function UniverseCanvas({
       groups.set(item.id, group)
       clickableObjects.push(clickable)
 
-      if (item.type === 'planet' || item.type === 'moon') {
-        const orbitParent = item.parentId ? groups.get(item.parentId) : undefined
-        if (orbitParent) {
-          const radius = Math.hypot(item.position.x, item.position.z)
-          addOrbit(orbitParent, radius)
-          motionObjects.push({
-            group,
-            item,
-            angle: Math.atan2(item.position.z, item.position.x),
-            radius,
-            speed: item.type === 'planet' ? 0.018 + index * 0.002 : 0.11,
-          })
-        }
-      }
     })
 
     const raycaster = new THREE.Raycaster()
@@ -367,20 +302,7 @@ function UniverseCanvas({
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
-    const timer = new THREE.Timer()
-    timer.connect(document)
-    renderer.setAnimationLoop((timestamp) => {
-      timer.update(timestamp)
-      const elapsed = timer.getElapsed()
-      if (!reducedMotion) {
-        for (const motionItem of motionObjects) {
-          const angle = motionItem.angle + elapsed * motionItem.speed
-          motionItem.group.position.x = Math.cos(angle) * motionItem.radius
-          motionItem.group.position.z = Math.sin(angle) * motionItem.radius
-          motionItem.group.rotation.y += 0.0007
-        }
-        starField.rotation.y = elapsed * 0.0015
-      }
+    renderer.setAnimationLoop(() => {
       for (const item of sceneObjects) {
         const group = groups.get(item.id)
         if (group) {
@@ -395,7 +317,6 @@ function UniverseCanvas({
     return () => {
       observer.disconnect()
       renderer.setAnimationLoop(null)
-      timer.dispose()
       controls.dispose()
       renderer.domElement.removeEventListener('pointerdown', pointerDown)
       renderer.domElement.removeEventListener('pointerup', pointerUp)
@@ -413,7 +334,7 @@ function UniverseCanvas({
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [universe.id, universe.name, universe.backgroundColor, sceneSignature, reducedMotion])
+  }, [universe.id, universe.name, sceneBackground, sceneSignature, reducedMotion])
 
   if (canvasError) {
     return (
@@ -445,7 +366,7 @@ function samePlanetaryScene(previous: UniverseDocument, next: UniverseDocument) 
 export default memo(UniverseCanvas, (previous, next) =>
   previous.universe.id === next.universe.id
   && previous.universe.name === next.universe.name
-  && previous.universe.backgroundColor === next.universe.backgroundColor
+  && previous.universe.themeId === next.universe.themeId
   && samePlanetaryScene(previous.universe, next.universe)
   && previous.selectedObjectId === next.selectedObjectId
   && previous.onSelect === next.onSelect

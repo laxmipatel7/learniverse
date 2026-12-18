@@ -7,7 +7,7 @@ export default function LazyUniverseCanvas(props: ComponentProps<typeof Universe
     <Suspense fallback={
       <div className={`universe-canvas universe-canvas-loading ${props.className ?? ''}`} role="img" aria-label={`Loading 3D view of ${props.universe.name}`}>
         <span className="canvas-loading-orb" />
-        <span className="canvas-loading-label">CALCULATING ORBITS</span>
+        <span className="canvas-loading-label">Preparing your workspace…</span>
       </div>
     }>
       <UniverseCanvas {...props} />

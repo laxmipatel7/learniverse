@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowRight, ArrowUpRight, Compass, Orbit, Play, Plus, Sparkles, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BookOpen, Compass, Lightbulb, Play, Plus, Sparkles, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
-import UniverseCanvas from '../components/LazyUniverseCanvas'
 import UniverseCard from '../components/UniverseCard'
 import { sampleUniverses, type UniverseDocument } from '../data/multiverse'
 import { getUniverseById, useUniverseStore } from '../state/UniverseContext'
@@ -11,12 +10,9 @@ import { fetchPublicUniverses } from '../lib/supabase/workspace'
 export function HomePage() {
   const { store, toggleBookmark, toggleLike, updatePreferences, cloudConfigured } = useUniverseStore()
   const reducedMotion = useReducedMotion()
-  const featured = sampleUniverses[0]
   const [publicWorlds, setPublicWorlds] = useState<UniverseDocument[]>([])
   const [publicWorldsLoading, setPublicWorldsLoading] = useState(cloudConfigured)
   const [publicWorldsError, setPublicWorldsError] = useState('')
-  const [selectedObjectId, setSelectedObjectId] = useState(featured.objects.find((object) => object.type === 'planet')?.id)
-  const selectedObject = featured.objects.find((object) => object.id === selectedObjectId) ?? featured.objects[0]
   const featuredWorlds = cloudConfigured ? publicWorlds : sampleUniverses
 
   useEffect(() => {
@@ -27,7 +23,7 @@ export function HomePage() {
       .catch((error: unknown) => {
         if (!active) return
         console.error('Could not load public featured universes.', error)
-        setPublicWorldsError(error instanceof Error ? error.message : 'Public universes could not be loaded.')
+        setPublicWorldsError(error instanceof Error ? error.message : 'Public workspaces could not be loaded.')
       })
       .finally(() => { if (active) setPublicWorldsLoading(false) })
     return () => { active = false }
@@ -42,79 +38,71 @@ export function HomePage() {
 
   return (
     <div className="home-page">
-      <section className="home-hero">
-        <div className="hero-spacewash" />
-        <UniverseCanvas
-          universe={featured}
-          selectedObjectId={selectedObjectId}
-          onSelect={setSelectedObjectId}
-          reducedMotion={Boolean(reducedMotion || store.preferences.reducedMotion)}
-          className="home-hero-canvas"
-        />
-        <div className="hero-vignette" />
-        <div className="hero-coordinate"><span className="signal-dot" /> MULTIVERSE / SECTOR 001</div>
-        <div className="hero-content">
-          <div className="eyebrow"><span /> A universe, entirely yours</div>
-          <motion.h1 initial={reducedMotion ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : 0.7 }}>
-            Your Universe.<br /><em>Your Imagination.</em><br />Your World.
-          </motion.h1>
-          <p>Build worlds for your ideas, stories, projects, memories, and the things you have not imagined yet.</p>
+      <section className="home-hero section-container">
+        <div className="hero-copy">
+          <div className="eyebrow"><span /> A creative home for big ideas</div>
+          <h1>Make room for<br /><em>what you’re becoming.</em></h1>
+          <p>Collect your ideas, projects, and interests in creative workspaces you can shape, revisit, and share.</p>
           <div className="hero-actions">
-            <Link className="button button-primary" to="/create"><Plus size={16} /> Create Your Universe</Link>
-            <Link className="button button-glass" to="/explore"><Compass size={15} /> Explore the Multiverse <ArrowUpRight size={14} /></Link>
+            <Link className="button button-primary" to="/create"><Plus size={17} /> Create a workspace</Link>
+            <Link className="button button-secondary" to="/explore"><Compass size={16} /> Explore ideas</Link>
           </div>
           <div className="hero-secondary-links">
-            <Link to="/my-universes">My Universes <ArrowRight size={13} /></Link>
-            <span>{cloudConfigured ? 'YOUR ACCOUNT · YOUR UNIVERSE' : 'CREATIONS LIVE IN YOUR BROWSER'}</span>
+            <Link to="/my-universes">Go to my workspaces <ArrowRight size={14} /></Link>
+            <span>{cloudConfigured ? 'Your account, synced across devices' : 'Your work is saved on this device'}</span>
           </div>
         </div>
-        <div className="hero-object-peek" aria-live="polite">
-          <span className="peek-line" />
-          <span className="peek-kicker">SIGNAL LOCKED · {selectedObject.type.toUpperCase()}</span>
-          <strong>{selectedObject.name}</strong>
-          <p>{selectedObject.description || 'A new world, waiting for its first story.'}</p>
-          <Link to={cloudConfigured ? '/explore' : `/universe/${featured.id}`}>{cloudConfigured ? 'Explore public worlds' : 'Enter The Quiet Atlas'} <ArrowUpRight size={13} /></Link>
+        <div className="home-hero-visual" aria-label="A preview of a Learniverse creative workspace">
+          <div className="workspace-preview-window">
+            <div className="preview-window-bar"><span /><span /><span /><small>My workspace</small></div>
+            <div className="preview-window-content">
+              <div className="preview-note preview-note-lilac"><span><Lightbulb size={15} /></span><strong>Ideas to explore</strong><small>Curiosity, collected</small></div>
+              <div className="preview-note preview-note-peach"><span><BookOpen size={15} /></span><strong>Things I’m learning</strong><small>One step at a time</small></div>
+              <div className="preview-note preview-note-mint"><span><Sparkles size={15} /></span><strong>Creative projects</strong><small>A place to begin</small></div>
+              <div className="preview-sticker" aria-hidden="true"><span>MAKE</span><strong>it yours</strong><i>✳</i></div>
+              <div className="preview-caption"><span className="preview-caption-dot" /> A workspace that grows with you</div>
+            </div>
+          </div>
+          <div className="hero-visual-label"><span>YOUR IDEAS, ALL IN ONE PLACE</span><span>01 — 03</span></div>
         </div>
-        <a className="hero-scroll" href="#featured-worlds"><span>DESCEND INTO YOUR MULTIVERSE</span><ArrowDown size={14} /></a>
-        <div className="hero-bottom-coordinates"><span>RA 11h 42m · DEC +38° 21′</span><span>DRAG TO ORBIT · SCROLL TO TRAVEL</span></div>
       </section>
 
       {store.preferences.onboardingStatus === 'new' && (
         <section className="first-visit-guide section-container">
-          <span className="first-visit-guide-icon"><Sparkles size={17} /></span>
-          <div><span className="eyebrow">NEW TO LEARNIVERSE?</span><h2>Take a short guided first orbit.</h2><p>Create a real universe with optional creator walkthrough, then learn about your library and privacy.</p></div>
-          <Link className="button button-glass" to="/onboarding"><Play size={13} /> Start guided tour <ArrowUpRight size={13} /></Link>
-          <button type="button" className="first-visit-dismiss" aria-label="Dismiss first-time guide" onClick={() => updatePreferences({ onboardingStatus: 'dismissed' })}><X size={15} /></button>
+          <span className="first-visit-guide-icon"><Sparkles size={18} /></span>
+          <div><span className="eyebrow">NEW TO LEARNIVERSE?</span><h2>Get comfortable in a few minutes.</h2><p>Take a short tour of creating, organizing, and sharing your work.</p></div>
+          <Link className="button button-secondary" to="/onboarding"><Play size={14} /> Start the tour <ArrowUpRight size={14} /></Link>
+          <button type="button" className="first-visit-dismiss" aria-label="Dismiss first-time guide" onClick={() => updatePreferences({ onboardingStatus: 'dismissed' })}><X size={16} /></button>
         </section>
       )}
 
       <section className="home-intro section-container">
-        <div className="intro-mark"><Orbit size={23} /></div>
+        <div className="intro-mark"><Sparkles size={21} /></div>
         <div>
-          <div className="eyebrow">A universe with room for you</div>
-          <h2>Not another place to file things.<br /><span>A place to let them become something.</span></h2>
+          <div className="eyebrow">A home for your curiosity</div>
+          <h2>Less sorting. More <span>making connections.</span></h2>
         </div>
-        <p>Shape planets around the ideas you care about. Give memories their own moons. Let projects find their orbit. Your universe is a personal space that grows with you.</p>
+        <p>Give every project and interest a place of its own. Add notes, bring related ideas together, and find your way back whenever inspiration strikes.</p>
       </section>
 
       <section className="home-worlds section-container" id="featured-worlds">
         <div className="section-heading">
           <div>
-            <div className="eyebrow"><span className="eyebrow-index">01</span> COMMUNITY DISCOVERIES</div>
-            <h2>Worlds made by<br /><em>other imaginations.</em></h2>
+            <div className="eyebrow"><span className="eyebrow-index">01</span> MADE BY THE COMMUNITY</div>
+            <h2>Fresh ideas to<br /><em>get you started.</em></h2>
           </div>
-          <Link className="text-arrow" to="/explore">Explore the multiverse <ArrowRight size={15} /></Link>
+          <Link className="text-arrow" to="/explore">Explore everything <ArrowRight size={15} /></Link>
         </div>
         <div className="world-grid world-grid-featured">
-          {publicWorldsLoading && <p className="loading-inline" role="status">Charting public universes…</p>}
+          {publicWorldsLoading && <p className="loading-inline" role="status">Loading community workspaces…</p>}
           {publicWorldsError && <p className="inline-error" role="alert">{publicWorldsError}</p>}
           {featuredWorlds.slice(0, 3).map((universe, index) => (
             <motion.div
               key={universe.id}
-              initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+              initial={reducedMotion ? false : { opacity: 0, y: 12 }}
               whileInView={reducedMotion ? undefined : { opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.15 }}
-              transition={{ duration: reducedMotion ? 0 : 0.45, delay: reducedMotion ? 0 : index * 0.08 }}
+              transition={{ duration: reducedMotion ? 0 : 0.35, delay: reducedMotion ? 0 : index * 0.06 }}
             >
               <UniverseCard
                 universe={universe}
@@ -126,17 +114,17 @@ export function HomePage() {
               />
             </motion.div>
           ))}
-          {cloudConfigured && !publicWorldsLoading && !publicWorldsError && publicWorlds.length === 0 && <div className="empty-world-state"><span><Orbit size={21} /></span><h2>The public multiverse is waiting.</h2><p>No public universes have been published yet.</p><Link className="button button-glass" to="/explore">Explore the multiverse <ArrowRight size={14} /></Link></div>}
+          {cloudConfigured && !publicWorldsLoading && !publicWorldsError && publicWorlds.length === 0 && <div className="empty-world-state"><span><Compass size={21} /></span><h2>Your community is just getting started.</h2><p>There are no public workspaces to explore yet.</p><Link className="button button-secondary" to="/explore">Browse Explore <ArrowRight size={14} /></Link></div>}
         </div>
       </section>
 
       <section className="home-recent section-container">
         <div className="section-heading compact-heading">
           <div>
-            <div className="eyebrow"><span className="eyebrow-index">02</span> YOUR TRAIL THROUGH THE STARS</div>
-            <h2>Recently explored.</h2>
+            <div className="eyebrow"><span className="eyebrow-index">02</span> PICK UP WHERE YOU LEFT OFF</div>
+            <h2>Recently viewed.</h2>
           </div>
-          <Link className="text-arrow" to="/my-universes">Open my universes <ArrowRight size={15} /></Link>
+          <Link className="text-arrow" to="/my-universes">Open my workspaces <ArrowRight size={15} /></Link>
         </div>
         {recentUniverses.length ? (
           <div className="world-grid world-grid-compact">
@@ -144,28 +132,27 @@ export function HomePage() {
           </div>
         ) : (
           <div className="recent-empty">
-            <span className="empty-planet"><Orbit size={21} /></span>
-            <div><strong>Your star trail starts here.</strong><p>Explore a public world or create a universe of your own.</p></div>
-            <Link className="button button-glass" to="/explore">Find a world <ArrowUpRight size={14} /></Link>
+            <span className="empty-planet"><BookOpen size={20} /></span>
+            <div><strong>Your recent work will show up here.</strong><p>Explore a public workspace or create one of your own.</p></div>
+            <Link className="button button-secondary" to="/explore">Explore workspaces <ArrowUpRight size={14} /></Link>
           </div>
         )}
       </section>
 
       <section className="home-steps section-container">
-        <div className="eyebrow"><span className="eyebrow-index">03</span> YOUR WORLD, YOUR WAY</div>
+        <div className="eyebrow"><span className="eyebrow-index">03</span> SIMPLE TO START, YOURS TO SHAPE</div>
         <div className="steps-grid">
-          <article><span>01 <Orbit size={16} /></span><h3>Give an idea a sky.</h3><p>Name a universe, choose its atmosphere, and set the feeling of the place.</p></article>
-          <article><span>02 <Sparkles size={16} /></span><h3>Let it take shape.</h3><p>Add planets, moons, stars, rings, and the notes that make them yours.</p></article>
-          <article><span>03 <Compass size={16} /></span><h3>Keep what matters close.</h3><p>Save your worlds privately, share a link, or make a public discovery.</p></article>
+          <article><span>01 <Lightbulb size={16} /></span><h3>Start with an idea.</h3><p>Create a workspace for something you care about, big or small.</p></article>
+          <article><span>02 <Sparkles size={16} /></span><h3>Make it your own.</h3><p>Add notes, projects, and visual details as your thinking takes shape.</p></article>
+          <article><span>03 <Compass size={16} /></span><h3>Keep it close or share.</h3><p>Choose what stays private and what you want others to discover.</p></article>
         </div>
       </section>
 
       <section className="home-final-cta section-container">
-        <div className="cta-starfield" />
-        <span className="eyebrow"><span /> THE FIRST STAR IS YOURS</span>
-        <h2>What will you put<br /><em>in your universe?</em></h2>
-        <p>Start with one world. The rest can wait until you find them.</p>
-        <Link className="button button-primary" to="/create">Create Your Universe <ArrowRight size={16} /></Link>
+        <span className="eyebrow"><span /> A GOOD PLACE TO BEGIN</span>
+        <h2>What would you like<br /><em>to create?</em></h2>
+        <p>Start with one idea. You can build from there.</p>
+        <Link className="button button-primary" to="/create">Create a workspace <ArrowRight size={16} /></Link>
       </section>
     </div>
   )

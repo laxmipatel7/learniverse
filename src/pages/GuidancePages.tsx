@@ -10,8 +10,8 @@ import {
   CircleHelp,
   Compass,
   Layers3,
+  Lightbulb,
   LockKeyhole,
-  Orbit,
   Play,
   Search,
   Shield,
@@ -27,62 +27,62 @@ const guideTopics = [
     id: 'what-is-learniverse',
     number: '01',
     title: 'What is Learniverse?',
-    short: 'A personal multiverse for ideas.',
-    body: 'Learniverse turns the things you care about into places you can explore. A universe holds a central star and celestial objects; planets can hold their own moons, notes, projects, and memories.',
-    action: 'Explore a public world',
+    short: 'A visual home for your ideas.',
+    body: 'Learniverse gives your projects, interests, and ideas a place of their own. Add items, notes, and memories, then connect them in a way that makes sense to you.',
+    action: 'Explore public workspaces',
     to: '/explore',
   },
   {
     id: 'create',
     number: '02',
-    title: 'Create a universe',
-    short: 'Start with a name and a feeling.',
-    body: 'Choose a name, add a short description, pick a category and atmosphere, then create. Every universe starts private. The creator opens with a live star map and a few starter planets.',
-    action: 'Create a universe',
+    title: 'Create a workspace',
+    short: 'Start with a name and an idea.',
+    body: 'Choose a name, add a short description, pick a category and colors, then create. New workspaces start private. Add and arrange items in the editor.',
+    action: 'Create a workspace',
     to: '/create',
   },
   {
     id: 'customize',
     number: '03',
-    title: 'Customize planets & objects',
-    short: 'Shape every orbit.',
-    body: 'Add planets, moons, rings, or nebulae. Select an object to edit its name, description, field notes, color, size, orbit, tags, and links. Planets can have moons and rings in their orbit.',
+    title: 'Add and customize items',
+    short: 'Make each part your own.',
+    body: 'Add main items, related items, accents, or backgrounds as visual building blocks. Select one to edit its name, description, notes, color, size, position, tags, and links.',
     action: 'Try the creator tour',
     to: '/create?guided=1',
   },
   {
     id: 'organize',
     number: '04',
-    title: 'Organize your worlds',
-    short: 'Keep your personal atlas tidy.',
-    body: 'Rename, duplicate, filter, and sort your universes in My Universes. Add worlds to collections such as Favorites or In progress, and choose privacy for each one.',
-    action: 'Open My Universes',
+    title: 'Organize your work',
+    short: 'Keep everything easy to find.',
+    body: 'Rename, duplicate, filter, and sort your workspaces in My workspaces. Add them to collections such as Favorites or In progress, and choose who can see each one.',
+    action: 'Open My workspaces',
     to: '/my-universes',
   },
   {
     id: 'library',
     number: '05',
-    title: 'Use the Cosmic Library',
-    short: 'Keep useful things close.',
-    body: 'Save ideas, notes, memories, projects, research, stories, and image attachments. Link a library entry to a celestial object to find it from that object’s details.',
-    action: 'Open Cosmic Library',
+    title: 'Use My Library',
+    short: 'Keep useful things together.',
+    body: 'Save ideas, notes, memories, projects, research, stories, and images. Link a library item to a workspace item to find it from its details.',
+    action: 'Open My Library',
     to: '/library',
   },
   {
     id: 'explore',
     number: '06',
-    title: 'Explore public universes',
-    short: 'Wander through community worlds.',
-    body: 'Search public universes by name, creator, or category. Like and bookmark worlds, visit creator profiles, and remix eligible public creations into a private copy.',
-    action: 'Explore the multiverse',
+    title: 'Explore public workspaces',
+    short: 'See what the community is making.',
+    body: 'Search public workspaces by name, creator, or category. Like and save work, visit creator profiles, and make a private copy of work that allows remixing.',
+    action: 'Explore workspaces',
     to: '/explore',
   },
   {
     id: 'privacy',
     number: '07',
     title: 'Privacy & sharing',
-    short: 'Choose who can discover a world.',
-    body: 'Private universes are owner-only, unlisted universes open through a direct share link, and public universes appear in Explore. Without Supabase, data stays in this browser; with Supabase configured, account data and privacy rules are enforced by the database.',
+    short: 'Choose who can see your work.',
+    body: 'Private workspaces are only for you, Unlisted workspaces open through a direct link, and Public workspaces can appear in Explore. Local work stays in this browser; signed-in work syncs with your account.',
     action: 'Review privacy settings',
     to: '/settings',
   },
@@ -93,61 +93,61 @@ const helpTopics = [
     category: 'Getting Started',
     icon: Sparkles,
     questions: [
-      ['What is a universe in Learniverse?', 'It is a personal 3D space for an idea, collection, project, story, or memory. A universe contains a central star and celestial objects you can arrange and describe.'],
-      ['Where should I begin?', 'Create a universe with a name and visual atmosphere, then open its creator to rename the starter planets or add your own objects. The optional guided onboarding walks you through these steps.'],
+      ['What is a workspace in Learniverse?', 'It is a visual space for an idea, collection, project, story, or memory. Add items you can arrange and describe.'],
+      ['Where should I begin?', 'Create a workspace with a name and color palette, then add or rename items in the editor. The optional guided tour walks you through the basics.'],
       ['Can I take a tour again?', 'Yes. Open Settings and choose Revisit guided onboarding. How to Use and Help Center are also available from the navigation and footer.'],
     ],
   },
   {
-    category: 'Universe Creation',
-    icon: Orbit,
+    category: 'Workspace Creation',
+    icon: Layers3,
     questions: [
-      ['How do I create a universe?', 'Choose Create in the navigation, enter a name and optional description, select a category and theme, and submit. A new universe starts private and is saved locally or to your signed-in account when Supabase is configured.'],
-      ['Can I duplicate or remix a universe?', 'You can duplicate your own universe from My Universes. Public universes that allow remixing can be copied into a new private universe with creator attribution.'],
+      ['How do I create a workspace?', 'Choose Create in the navigation, enter a name and optional description, select a category and colors, then create it. A new workspace starts private and is saved in this browser or your signed-in account.'],
+      ['Can I duplicate or remix a workspace?', 'You can duplicate your own workspace from My workspaces. Public workspaces that allow remixing can be copied into a new private workspace with creator attribution.'],
     ],
   },
   {
     category: 'Customization',
     icon: Layers3,
     questions: [
-      ['What do stars, planets, and moons represent?', 'They are flexible building blocks, not fixed content types. Use a star as the center, planets for major parts of an idea, and moons or rings for related details.'],
-      ['What can I change on an object?', 'The creator lets you edit its name, description, notes, color, size, position, atmosphere, tags, links, and (for moons or rings) its parent planet.'],
-      ['Can I move around the 3D map?', 'Drag to orbit, scroll or pinch to zoom, and select objects in the scene or object list. Keyboard and list controls are available for object selection.'],
+      ['What do the different item types mean?', 'They are flexible building blocks. Use main items for major parts of an idea and related items or accents for smaller details.'],
+      ['What can I change on an item?', 'You can edit its name, description, notes, color, size, position, tags, links, and which main item it is connected to.'],
+      ['Can I move around the 3D view?', 'Drag to rotate, scroll or pinch to zoom, and select items in the scene or item list.'],
     ],
   },
   {
-    category: 'Cosmic Library',
+    category: 'My Library',
     icon: BookOpen,
     questions: [
-      ['What belongs in the Cosmic Library?', 'Notes, ideas, memories, projects, research, stories, and collections. Entries can have descriptions, tags, links, and an optional image.'],
-      ['How do I attach a library item to a planet?', 'Create or edit an entry and choose a celestial object in the attachment field. The entry then appears in that object’s detail page.'],
-      ['Where are my images stored?', 'Images stay in this browser in local demo mode. With Supabase configured, they are uploaded to the private universe-media bucket and accessed through expiring signed URLs.'],
+      ['What belongs in My Library?', 'Notes, ideas, memories, projects, research, stories, and collections. Items can have descriptions, tags, links, and an optional image.'],
+      ['How do I attach a library item to an item?', 'Create or edit an entry and choose a workspace item in the attachment field. The entry then appears on that item’s details page.'],
+      ['Where are my images stored?', 'Without an account, images stay in this browser. When you are signed in, they are stored with your workspace.'],
     ],
   },
   {
     category: 'Explore & Community',
     icon: Compass,
     questions: [
-      ['Which universes appear in Explore?', 'Local demo mode includes sample public worlds. With Supabase configured, Explore uses database records marked Public. Private and Unlisted universes are excluded from public discovery.'],
-      ['What happens when I bookmark or like a world?', 'In local demo mode, these preferences stay in this browser. With Supabase configured, bookmarks and likes sync to your account and public like totals are shared.'],
-      ['Can I follow a creator?', 'Follow preferences stay local in demo mode and sync to your account with Supabase configured. Following does not send notifications.'],
+      ['Which workspaces appear in Explore?', 'Without an account, Explore includes sample public work. When you are signed in, it shows workspaces marked Public. Private and Unlisted workspaces are not shown.'],
+      ['What happens when I save or like a workspace?', 'Without an account, these choices stay on this device. When you are signed in, saves and likes sync to your account and public like totals are shared.'],
+      ['Can I follow a creator?', 'Without an account, follows stay on this device. When you are signed in, they sync to your account. Following does not send notifications.'],
     ],
   },
   {
     category: 'Privacy & Sharing',
     icon: Shield,
     questions: [
-      ['What do Private, Unlisted, and Public mean?', 'Private is accessible only to its owner. Unlisted stays out of Explore and is accessible through its direct share link. Public appears in Explore and public creator profiles. Supabase Row Level Security enforces access when the backend is configured; local demo mode is not a security boundary.'],
-      ['Can someone on another device open my universe link?', 'Yes, when Supabase is configured and the universe is shared as Unlisted or Public. Without a configured backend, universe data remains in the current browser.'],
-      ['Is private mode secure?', 'With Supabase configured, database Row Level Security restricts private records to their owner. Local demo mode has no account boundary; do not treat it as secure storage.'],
+      ['What do Private, Unlisted, and Public mean?', 'Private is only for you. Unlisted stays out of Explore and opens through its direct link. Public appears in Explore and public creator profiles. Signed-in accounts keep private workspaces visible only to their owner; work saved in this browser is not secure storage.'],
+      ['Can someone on another device open my workspace link?', 'Yes, when account sync is available and the workspace is Unlisted or Public. Without account sync, workspace data stays in the browser where it was created.'],
+      ['Is Private mode secure?', 'Signed-in accounts keep private workspaces visible only to their owner. Without an account, work is saved in this browser and is not secure storage.'],
     ],
   },
   {
     category: 'Account Settings',
     icon: LockKeyhole,
     questions: [
-      ['Does Learniverse have real accounts?', 'When Supabase credentials are configured, login, signup, session persistence, and password reset use Supabase Auth. Without configuration, account screens explain that the backend is unavailable.'],
-      ['How do I back up or move my data?', 'Existing browser data can be migrated after signing in to Supabase; the original copy is retained. Use Download backup in Settings for a JSON export.'],
+      ['Can I use an account?', 'When account services are available, you can sign up, sign in, and reset your password. Without them, work stays in this browser.'],
+      ['How do I back up or move my data?', 'After signing in, you can move work saved in this browser to your account; the original copy is kept. Choose Download backup in Settings to keep a copy.'],
       ['How do I change reduced motion?', 'Open Settings and toggle Reduced motion. The 3D scene and interface respect that preference; the system-level reduced-motion setting is also honored.'],
     ],
   },
@@ -155,19 +155,19 @@ const helpTopics = [
     category: 'FAQs',
     icon: CircleHelp,
     questions: [
-      ['Will my data disappear if I clear browser storage?', 'In local demo mode, clearing this site’s local storage removes its saved data. Migrating to Supabase keeps the original copy and stores a separate cloud copy.'],
-      ['Why is a shared URL unavailable elsewhere?', 'Cross-device links require a configured Supabase project. Local demo universes exist only in the browser that created them.'],
+      ['Will my work disappear if I clear my browser data?', 'Without an account, clearing this site’s saved data removes work stored here. Moving it to your account keeps the original and saves a separate copy.'],
+      ['Why is a shared link unavailable elsewhere?', 'Using a link on another device requires account sync. Without it, workspace data stays in the browser where it was created.'],
       ['Can I use Learniverse offline?', 'The app needs to load in a browser first. Cloud mode requires a network connection for authentication and synchronization; full offline behavior is not guaranteed.'],
     ],
   },
 ]
 
 const onboardingSteps = [
-  { title: 'Welcome to your multiverse.', label: 'ORIENTATION', description: 'Learniverse is a place to create, arrange, and explore personal worlds for the things you imagine.' },
-  { title: 'Give an idea its own sky.', label: 'CREATE A UNIVERSE', description: 'Name a world, choose its atmosphere, and begin with a small planetary system. The guided creator will open after you create it.' },
-  { title: 'Explore the object map.', label: 'STARS · PLANETS · MOONS', description: 'Select a planet, moon, or ring in this interactive sample system. In your own creator, you can add and edit objects.' },
-  { title: 'Keep the good things close.', label: 'COSMIC LIBRARY', description: 'Save notes, ideas, memories, projects, and images, then attach them to a celestial object. All demo data stays in this browser.' },
-  { title: 'Set the boundaries.', label: 'PRIVACY & SHARING', description: 'Private, Unlisted, and Public control local discovery. There is no cloud account or cross-device sharing in this demo.' },
+  { title: 'Welcome to Learniverse.', label: 'GETTING STARTED', description: 'Learniverse is a place to collect ideas, create workspaces, and explore what others are making.' },
+  { title: 'Start with an idea.', label: 'CREATE A WORKSPACE', description: 'Name a workspace, choose a color palette, and add a short description. New workspaces are private by default.' },
+  { title: 'Make it your own.', label: 'ADD AND EDIT ITEMS', description: 'Select an item in the 3D view or list. In your own workspace, you can add and customize items.' },
+  { title: 'Keep useful things together.', label: 'MY LIBRARY', description: 'Save notes, ideas, memories, projects, and images, then connect them to workspace items.' },
+  { title: 'Choose what to share.', label: 'PRIVACY & SHARING', description: 'Private, Unlisted, and Public settings let you choose who can see each workspace.' },
 ]
 
 export function HowToUsePage() {
@@ -179,9 +179,9 @@ export function HowToUsePage() {
     <div className="page-container how-to-page">
       <section className="guidance-hero">
         <div className="guidance-hero-orbit"><span /><i /></div>
-        <div className="eyebrow"><span /> FIELD GUIDE / YOUR FIRST ORBIT</div>
+        <div className="eyebrow"><span /> QUICK GUIDE</div>
         <h1>How to use<br /><em>Learniverse.</em></h1>
-        <p>A compact field guide to creating worlds, keeping ideas in orbit, and exploring the multiverse.</p>
+        <p>A friendly guide to creating workspaces, keeping ideas together, and exploring community projects.</p>
         <div className="guidance-hero-actions">
           <Link className="button button-primary" to="/onboarding"><Play size={14} /> Start the guided tour</Link>
           <Link className="button button-glass" to="/help"><CircleHelp size={14} /> Help Center</Link>
@@ -190,7 +190,7 @@ export function HowToUsePage() {
 
       <section className="guide-overview">
         <div className="guide-topic-nav" aria-label="How to use topics">
-          <div className="eyebrow"><span className="eyebrow-index">01</span> CHOOSE A DESTINATION</div>
+          <div className="eyebrow"><span className="eyebrow-index">01</span> CHOOSE A TOPIC</div>
           {guideTopics.map((topic) => (
             <button type="button" key={topic.id} className={topic.id === activeId ? 'is-selected' : ''} aria-current={topic.id === activeId ? 'step' : undefined} onClick={() => setActiveId(topic.id)}>
               <span>{topic.number}</span><span><strong>{topic.title}</strong><small>{topic.short}</small></span><ArrowUpRight size={13} />
@@ -198,7 +198,7 @@ export function HowToUsePage() {
           ))}
         </div>
         <motion.article className="guide-topic-detail" key={activeTopic.id} initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : .22 }}>
-          <span className="guide-topic-number">{activeTopic.number} / FIELD NOTE</span>
+          <span className="guide-topic-number">{activeTopic.number} / QUICK GUIDE</span>
           <h2>{activeTopic.title}</h2>
           <p>{activeTopic.body}</p>
           {activeTopic.id === 'customize' || activeTopic.id === 'what-is-learniverse' ? <UniverseGuideDemo /> : (
@@ -212,9 +212,9 @@ export function HowToUsePage() {
         </motion.article>
       </section>
       <section className="guidance-bottom-callout">
-        <span className="guidance-callout-icon"><Orbit size={19} /></span>
-        <div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Make the first orbit yours.</h2><p>The guided tutorial is optional, can be skipped, and is always available from Settings.</p></div>
-        <Link className="button button-primary" to="/onboarding">Begin onboarding <ArrowUpRight size={14} /></Link>
+        <span className="guidance-callout-icon"><BookOpen size={19} /></span>
+        <div><span className="eyebrow">READY WHEN YOU ARE</span><h2>Start with one small idea.</h2><p>The guided tour is optional, can be skipped, and is always available from Workspace Settings.</p></div>
+        <Link className="button button-primary" to="/onboarding">Start the tour <ArrowUpRight size={14} /></Link>
       </section>
     </div>
   )
@@ -239,15 +239,15 @@ export function HelpCenterPage() {
     <div className="page-container help-center-page">
       <section className="help-center-hero">
         <div className="help-center-orb"><CircleHelp size={25} /></div>
-        <div className="eyebrow"><span /> LEARNIVERSE SUPPORT SIGNAL</div>
-        <h1>Help for the<br /><em>world you’re making.</em></h1>
-        <p>Browse practical answers about the creator, your library, privacy, and browser-local storage.</p>
+        <div className="eyebrow"><span /> HELP & ANSWERS</div>
+        <h1>Here when you<br /><em>need a hand.</em></h1>
+        <p>Find practical answers about creating, organizing, sharing, and managing your work.</p>
         <label className="help-search"><Search size={16} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search help topics..." aria-label="Search Help Center" />{query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search">Clear</button>}</label>
       </section>
       <div className="help-category-list" aria-label="Help categories">
         {['All topics', ...helpTopics.map((topic) => topic.category)].map((category) => <button key={category} className={category === selectedCategory ? 'is-selected' : ''} type="button" aria-pressed={category === selectedCategory} onClick={() => setSelectedCategory(category)}>{category}</button>)}
       </div>
-      <div className="help-results-label"><span>{totalQuestions} answers</span><span>DEMO GUIDE · NO SUPPORT ACCOUNT REQUIRED</span></div>
+      <div className="help-results-label"><span>{totalQuestions} answers</span><span>HELP CENTER</span></div>
       {filteredTopics.length ? (
         <div className="help-topic-grid">
           {filteredTopics.map((topic) => {
@@ -263,11 +263,11 @@ export function HelpCenterPage() {
           })}
         </div>
       ) : (
-        <div className="empty-world-state"><span><Search size={21} /></span><h2>No answers on that frequency.</h2><p>Try a shorter search or select All topics.</p><button className="button button-glass" type="button" onClick={() => { setQuery(''); setSelectedCategory('All topics') }}>Reset search</button></div>
+        <div className="empty-world-state"><span><Search size={21} /></span><h2>No answers found.</h2><p>Try a shorter search or select All topics.</p><button className="button button-glass" type="button" onClick={() => { setQuery(''); setSelectedCategory('All topics') }}>Reset search</button></div>
       )}
       <section className="help-bottom-links">
         <Link to="/how-to-use"><BookOpen size={16} /><span><strong>How to Use</strong><small>Explore the full field guide.</small></span><ArrowUpRight size={14} /></Link>
-        <Link to="/onboarding"><Sparkles size={16} /><span><strong>Guided onboarding</strong><small>Walk through creating a real universe.</small></span><ArrowUpRight size={14} /></Link>
+        <Link to="/onboarding"><Sparkles size={16} /><span><strong>Guided tour</strong><small>Walk through creating a workspace.</small></span><ArrowUpRight size={14} /></Link>
       </section>
     </div>
   )
@@ -292,14 +292,14 @@ export function OnboardingPage() {
     navigate('/')
   }
   const visibilityCopy: Record<Visibility, string> = {
-    private: cloudConfigured ? 'Only the signed-in owner can access it.' : 'Only this browser’s local demo profile can see the universe.',
-    unlisted: cloudConfigured ? 'It stays out of Explore and opens through its direct share link.' : 'It stays out of Explore; this browser-only demo does not sync the link elsewhere.',
-    public: cloudConfigured ? 'It appears in public Explore and creator profiles.' : 'It can appear in Explore and creator profiles in this browser demo.',
+    private: cloudConfigured ? 'Only you can open this workspace.' : 'It stays in this browser and is not secure storage.',
+    unlisted: cloudConfigured ? 'It stays out of Explore and opens through its direct link.' : 'It stays out of Explore; local links do not work on other devices.',
+    public: cloudConfigured ? 'It can appear in Explore and creator profiles.' : 'It can appear in this browser’s Explore and creator profiles.',
   }
 
   return (
     <div className="page-container onboarding-page">
-      <div className="onboarding-topline"><Link to="/" className="back-link"><ArrowLeft size={14} /> Home</Link><span>OPTIONAL FIRST ORBIT · {cloudConfigured ? 'ACCOUNT WORKSPACE' : 'SAVED ON THIS DEVICE'}</span><button type="button" onClick={skip}>Skip the tour <ArrowUpRight size={13} /></button></div>
+      <div className="onboarding-topline"><Link to="/" className="back-link"><ArrowLeft size={14} /> Home</Link><span>OPTIONAL TOUR · {cloudConfigured ? 'YOUR ACCOUNT' : 'SAVED ON THIS DEVICE'}</span><button type="button" onClick={skip}>Skip the tour <ArrowUpRight size={13} /></button></div>
       <div className="onboarding-progress" aria-label={`Onboarding step ${step + 1} of ${onboardingSteps.length}`}>
         {onboardingSteps.map((item, index) => <button type="button" key={item.label} aria-label={`Go to step ${index + 1}: ${item.label}`} aria-current={step === index ? 'step' : undefined} className={`${index < step ? 'is-complete' : ''}${step === index ? ' is-current' : ''}`} onClick={() => goToStep(index)}><span>{index < step ? <Check size={12} /> : `0${index + 1}`}</span><i /></button>)}
       </div>
@@ -308,22 +308,22 @@ export function OnboardingPage() {
         <motion.div key={step} className="onboarding-copy" initial={reducedMotion ? false : { opacity: 0, y: 9 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : .22 }}>
           <h1>{currentStep.title}</h1>
           <p>{currentStep.description}</p>
-          {step === 0 && <div className="onboarding-welcome-points"><span><Orbit size={14} /> Create a world for an idea</span><span><Layers3 size={14} /> Shape its celestial objects</span><span><BookOpen size={14} /> Keep notes in orbit</span></div>}
-          {step === 1 && <div className="onboarding-create-guide"><span className="guide-step-number">01</span><p><strong>Name the world.</strong> Add a description, category, and atmosphere. Your first universe is private by default.</p><span className="guide-step-number">02</span><p><strong>Enter the creator.</strong> Add or select planets, then give objects their own notes and color.</p></div>}
+          {step === 0 && <div className="onboarding-welcome-points"><span><Lightbulb size={14} /> Start with an idea</span><span><Layers3 size={14} /> Add items to organize it</span><span><BookOpen size={14} /> Keep notes close</span></div>}
+          {step === 1 && <div className="onboarding-create-guide"><span className="guide-step-number">01</span><p><strong>Name your workspace.</strong> Add a description, choose a category and colors. New workspaces are private by default.</p><span className="guide-step-number">02</span><p><strong>Add a few items.</strong> Choose from the editor, then add notes and color.</p></div>}
           {step === 2 && <UniverseGuideDemo />}
           {step === 3 && (
             <div className="onboarding-library-demo">
               <div className="library-demo-orbit"><span /><i /></div>
-              <div><div className="eyebrow"><span /> LOCAL COSMIC LIBRARY</div><h2>Every note finds an orbit.</h2><p>Store ideas, memories, projects, links, and small images; attach them to a planet when they belong together.</p><div className="library-demo-tags"><span>IDEA</span><span>MEMORY</span><span>PROJECT</span><span>RESEARCH</span></div></div>
-              <Link className="button button-glass" to="/library">Explore Cosmic Library <ArrowUpRight size={13} /></Link>
+              <div><div className="eyebrow"><span /> MY LIBRARY</div><h2>Keep useful things together.</h2><p>Save ideas, memories, projects, links, and images; attach them to a workspace item when they belong together.</p><div className="library-demo-tags"><span>IDEA</span><span>MEMORY</span><span>PROJECT</span><span>RESEARCH</span></div></div>
+              <Link className="button button-glass" to="/library">Open My Library <ArrowUpRight size={13} /></Link>
             </div>
           )}
           {step === 4 && (
             <div className="onboarding-privacy-demo">
-              <div className="privacy-demo-options" role="group" aria-label="Preview universe visibility options">
-                {(['private', 'unlisted', 'public'] as const).map((visibility) => <button key={visibility} type="button" aria-pressed={selectedVisibility === visibility} className={selectedVisibility === visibility ? 'is-selected' : ''} onClick={() => setSelectedVisibility(visibility)}><span>{visibility}</span><small>{visibility === 'private' ? 'Just this profile' : visibility === 'unlisted' ? 'Out of Explore' : 'In local Explore'}</small></button>)}
+              <div className="privacy-demo-options" role="group" aria-label="Preview workspace sharing options">
+                {(['private', 'unlisted', 'public'] as const).map((visibility) => <button key={visibility} type="button" aria-pressed={selectedVisibility === visibility} className={selectedVisibility === visibility ? 'is-selected' : ''} onClick={() => setSelectedVisibility(visibility)}><span>{visibility}</span><small>{visibility === 'private' ? 'Just for you' : visibility === 'unlisted' ? 'Link only' : 'Shown in Explore'}</small></button>)}
               </div>
-              <p className="privacy-demo-explanation"><Shield size={15} /> {visibilityCopy[selectedVisibility]} This is a local frontend demo, not secure access control or cloud sharing.</p>
+              <p className="privacy-demo-explanation"><Shield size={15} /> {visibilityCopy[selectedVisibility]} {cloudConfigured ? 'Your account privacy settings apply.' : 'This browser is not secure storage, and local work cannot be shared with others.'}</p>
               <Link className="text-arrow" to="/settings">Review your settings <ArrowUpRight size={13} /></Link>
             </div>
           )}
@@ -335,7 +335,7 @@ export function OnboardingPage() {
         </motion.div>
         <aside className="onboarding-side-rail">
           <div className="onboarding-side-art"><span className="onboarding-orbit orbit-one" /><span className="onboarding-orbit orbit-two" /><span className="onboarding-star" /><span className="onboarding-planet" /><span className="onboarding-moon" /></div>
-          <div className="onboarding-side-note"><span className="eyebrow"><span /> YOUR DATA STAYS LOCAL</span><p>{store.preferences.onboardingStatus === 'completed' ? 'You can replay this tour at any time from Settings.' : 'Skip whenever you like. Revisit the tutorial from Settings.'}</p><Link to="/how-to-use">Open the field guide <ArrowUpRight size={12} /></Link></div>
+          <div className="onboarding-side-note"><span className="eyebrow"><span /> YOU’RE IN CONTROL</span><p>{store.preferences.onboardingStatus === 'completed' ? 'You can replay this tour at any time from Workspace Settings.' : 'Skip whenever you like. Revisit the tour from Workspace Settings.'}</p><Link to="/how-to-use">Open the quick guide <ArrowUpRight size={12} /></Link></div>
         </aside>
       </section>
     </div>

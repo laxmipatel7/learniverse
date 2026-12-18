@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bookmark, Heart, Orbit } from 'lucide-react'
+import { ArrowUpRight, Bookmark, Heart } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { sampleCreators, type UniverseDocument } from '../data/multiverse'
 import CosmicImage from './CosmicImage'
@@ -35,11 +35,8 @@ export default function UniverseCard({
   return (
     <article className="world-card" style={{ '--world-color': universeThemesColor(universe.themeId) } as React.CSSProperties}>
       <Link className="world-card-cover" to={href} aria-label={`Explore ${universe.name}`}>
-        <CosmicImage src={universe.coverImage} alt={`${universe.name} universe`} className="world-card-image" />
-        <span className="world-card-vignette" />
-        <span className="world-card-planet" />
-        <span className="world-card-orbit" />
-        {universe.featured && <span className="world-featured-label"><Orbit size={12} /> FEATURED WORLD</span>}
+        <CosmicImage src={universe.coverImage} alt={`${universe.name} workspace`} className="world-card-image" />
+        {universe.featured && <span className="world-featured-label">Featured</span>}
         <span className="world-card-open"><ArrowUpRight size={17} /></span>
       </Link>
       <div className="world-card-content">
@@ -48,7 +45,7 @@ export default function UniverseCard({
         <p>{universe.description || 'A new world, waiting for its first story.'}</p>
         <div className="world-card-meta">
           {creatorUsername ? <Link to={`/creator/${creatorUsername}`} className="world-creator">{byline}</Link> : <span className="world-creator">{byline}</span>}
-          <span>{universe.objects.filter((object) => object.type === 'planet').length} planets</span>
+          <span>{universe.objects.filter((object) => object.type !== 'star').length} items</span>
         </div>
         <div className="world-card-actions">
           {onLike && <button className={`icon-action${liked ? ' is-active' : ''}`} type="button" onClick={onLike} aria-label={interactionDisabled ? 'Sign in to like this universe' : liked ? 'Unlike universe' : 'Like universe'} aria-pressed={liked} disabled={interactionDisabled}><Heart size={14} fill={liked ? 'currentColor' : 'none'} /> <span>{likeCount}</span></button>}
@@ -63,17 +60,17 @@ export default function UniverseCard({
 
 function universeThemesColor(themeId: string) {
   const colors: Record<string, string> = {
-    deepfield: '#91b6d6',
-    'violet-tide': '#b59bdd',
-    ember: '#dc9f79',
-    verdant: '#8bb59a',
-    'rose-nebula': '#db9db6',
+    deepfield: '#aac6dc',
+    'violet-tide': '#c4b1df',
+    ember: '#e4b7a3',
+    verdant: '#a9c7b1',
+    'rose-nebula': '#dfb1c2',
   }
   return colors[themeId] ?? colors.deepfield
 }
 
 function formatDate(value: string) {
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'JUST CHARTED'
+  if (Number.isNaN(date.getTime())) return 'JUST ADDED'
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase()
 }

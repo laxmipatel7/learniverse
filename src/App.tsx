@@ -27,14 +27,14 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   const { cloudLoading, cloudLoadError } = useUniverseStore()
 
   if (!configured) return children
-  if (loading || cloudLoading) return <div className="page-container auth-loading-state" role="status">Connecting to your secure workspace…</div>
+  if (loading || cloudLoading) return <div className="page-container auth-loading-state" role="status">Loading your workspace…</div>
   if (!user) return <Navigate to="/login" replace />
   if (cloudLoadError) {
     return (
       <div className="page-container auth-loading-state" role="alert">
-        <h1>Your cloud workspace could not be loaded.</h1>
+        <h1>Your workspace could not be loaded.</h1>
         <p>{cloudLoadError}</p>
-        <button type="button" className="button button-glass" onClick={() => window.location.reload()}>Retry connection</button>
+        <button type="button" className="button button-glass" onClick={() => window.location.reload()}>Try again</button>
         <Link className="text-arrow" to="/">Return home</Link>
       </div>
     )

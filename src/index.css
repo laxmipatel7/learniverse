@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  color: #f3f0fa;
-  background: #090a10;
+  color: #2e2a36;
+  background: #f8f7f5;
   font-family: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   font-synthesis: none;
   font-optical-sizing: auto;
@@ -10,10 +10,23 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-
   --sans: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --heading: "Avenir Next", Avenir, Inter, "Segoe UI", sans-serif;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --ink: #2e2a36;
+  --muted: #77727f;
+  --line: #e9e5e9;
+  --paper: #fff;
+  --canvas: #f8f7f5;
+  --lavender: #eee8f8;
+  --pink: #f8e9ed;
+  --blue: #e8f1f8;
+  --mint: #e7f2eb;
+  --cream: #f6f0e5;
+  --accent: #75618f;
+  --accent-strong: #5f4b7c;
+  --danger: #a34154;
+  --shadow: 0 14px 40px rgba(48, 39, 57, 0.07);
 }
 
 * {
@@ -23,13 +36,14 @@
 html {
   min-width: 320px;
   scroll-behavior: smooth;
-  scroll-padding-top: 24px;
+  scroll-padding-top: 90px;
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  background: var(--canvas);
 }
 
 button,
@@ -37,21 +51,33 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 
-button {
+button,
+input,
+select,
+textarea {
   font: inherit;
 }
 
 button:focus-visible,
-a:focus-visible {
-  outline: 2px solid #c6b3ff;
-  outline-offset: 4px;
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #aa91cc;
+  outline-offset: 3px;
 }
 
 ::selection {
-  background: rgba(179, 152, 255, 0.35);
-  color: #fff;
+  background: #e8dff2;
+  color: #30243c;
 }
 
 #root {
   min-height: 100vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

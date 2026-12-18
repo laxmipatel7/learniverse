@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { ArrowUpRight, BookOpen, Bookmark, CircleHelp, Compass, LogOut, Menu, Orbit, Settings2, X } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Bookmark, CircleHelp, Compass, LogOut, Menu, Shapes, Settings2, X } from 'lucide-react'
 import { useUniverseStore } from '../state/UniverseContext'
 import { useAuth } from '../state/AuthContext'
 
 const navigation = [
   { to: '/explore', label: 'Explore' },
-  { to: '/my-universes', label: 'My Universes' },
+  { to: '/my-universes', label: 'My workspaces' },
   { to: '/create', label: 'Create' },
-  { to: '/library', label: 'Cosmic Library' },
+  { to: '/library', label: 'My Library' },
   { to: '/community', label: 'Community' },
   { to: '/how-to-use', label: 'How to Use' },
   { to: '/help', label: 'Help Center' },
@@ -35,11 +35,11 @@ export default function PlatformShell() {
   }
 
   return (
-    <div className="cosmic-shell">
+    <div className="platform-shell">
       <a className="skip-link" href="#main-content">Skip to content</a>
       <header className="site-header">
         <Link className="brand-lockup" to="/" aria-label="Learniverse home">
-          <span className="brand-mark"><Orbit size={19} strokeWidth={1.6} /></span>
+          <span className="brand-mark"><Shapes size={19} strokeWidth={1.7} /></span>
           <span className="brand-name">LEARNI<span>VERSE</span></span>
         </Link>
         <button
@@ -74,7 +74,7 @@ export default function PlatformShell() {
               <button type="button" className="account-signout" onClick={handleSignOut} aria-label="Sign out"><LogOut size={14} /></button>
             </>
           ) : configured ? <Link className="account-signin" to="/login">Sign in</Link> : (
-            <Link className="account-chip" to="/profile" aria-label="Local demo profile">
+            <Link className="account-chip" to="/profile" aria-label="My profile">
               <span className="account-avatar" style={{ backgroundColor: store.profile.avatarColor }}>{store.profile.avatar || store.profile.name.slice(0, 1)}</span>
               <span className="account-name">{store.profile.name.split(' ')[0]}</span>
               <ArrowUpRight size={13} />
@@ -83,14 +83,14 @@ export default function PlatformShell() {
         </div>
       </header>
       {storageError && <div className="storage-warning" role="status">{storageError}</div>}
-      {configured && cloudLoading && <div className="cloud-status-strip" role="status">Connecting to your secure Learniverse workspace…</div>}
-      {configured && cloudError && <div className="storage-warning" role="alert">Cloud workspace error: {cloudError} <button type="button" className="subtle-action" onClick={cloudLoadError ? () => window.location.reload() : retryCloudSync}>{cloudLoadError ? 'Retry connection' : 'Retry sync'}</button></div>}
-      {authActionError && <div className="storage-warning" role="alert">Authentication error: {authActionError}</div>}
-      {migrationError && <div className="storage-warning" role="alert">Migration error: {migrationError}</div>}
+      {configured && cloudLoading && <div className="cloud-status-strip" role="status">Connecting to your workspace…</div>}
+      {configured && cloudError && <div className="storage-warning" role="alert">Could not sync your workspace: {cloudError} <button type="button" className="subtle-action" onClick={cloudLoadError ? () => window.location.reload() : retryCloudSync}>{cloudLoadError ? 'Try again' : 'Retry sync'}</button></div>}
+      {authActionError && <div className="storage-warning" role="alert">Could not sign out: {authActionError}</div>}
+      {migrationError && <div className="storage-warning" role="alert">Could not move your work to your account: {migrationError}</div>}
       {migrationStatus && <div className="cloud-status-strip" role="status">{migrationStatus}</div>}
       {configured && user && localMigrationAvailable && !migrationDismissed && (
         <section className="local-migration-banner" role="status">
-          <div><strong>Local Learniverse data found</strong><p>Your browser has {localMigrationCounts.universes} universe(s) and {localMigrationCounts.library} library item(s) available to migrate. Profile settings, collections, bookmarks, likes, and recent visits are included too. Your original browser copy will remain untouched.</p></div>
+          <div><strong>Work found on this device</strong><p>You have {localMigrationCounts.universes} workspace(s) and {localMigrationCounts.library} library item(s) ready to move to your account. Profile settings, collections, saved items, likes, and recent visits are included. Your original copy will stay on this device.</p></div>
           <div><button className="button button-primary" type="button" onClick={handleMigration}>Migrate to this account</button><button className="migration-dismiss" type="button" onClick={dismissMigrationNotice}>Not now</button></div>
         </section>
       )}
@@ -100,21 +100,21 @@ export default function PlatformShell() {
       <footer className="site-footer">
         <div className="footer-main">
           <Link className="brand-lockup" to="/">
-            <span className="brand-mark"><Orbit size={17} strokeWidth={1.6} /></span>
+            <span className="brand-mark"><Shapes size={17} strokeWidth={1.7} /></span>
             <span className="brand-name">LEARNI<span>VERSE</span></span>
           </Link>
           <p>Make a place for everything you imagine.</p>
           <nav aria-label="Footer navigation">
             <Link to="/explore"><Compass size={13} /> Explore</Link>
-            <Link to="/create"><Orbit size={13} /> Create a universe</Link>
+            <Link to="/create"><Shapes size={13} /> Create a workspace</Link>
             <Link to="/how-to-use"><BookOpen size={13} /> How to Use</Link>
             <Link to="/help"><CircleHelp size={13} /> Help Center</Link>
             <Link to="/settings"><Settings2 size={13} /> Settings</Link>
           </nav>
         </div>
         <div className="footer-legal">
-          <span>© {currentYear} Learniverse · Your universe, your imagination.</span>
-          <span>{configured ? 'SUPABASE WORKSPACE · ACCOUNT DATA' : 'LOCAL DEMO · CREATIONS STAY IN THIS BROWSER'}</span>
+          <span>© {currentYear} Learniverse · A place for your ideas.</span>
+          <span>{configured ? 'YOUR WORK, SYNCED TO YOUR ACCOUNT' : 'YOUR WORK, SAVED ON THIS DEVICE'}</span>
         </div>
       </footer>
     </div>
